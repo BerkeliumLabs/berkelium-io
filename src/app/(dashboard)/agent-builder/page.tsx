@@ -6,8 +6,14 @@ import {
   applyNodeChanges,
   applyEdgeChanges,
   addEdge,
+  Background,
+  Controls,
+  MiniMap,
+  BackgroundVariant,
+  ColorMode,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { useTheme } from "next-themes";
 
 const initialNodes = [
   { id: "n1", position: { x: 0, y: 0 }, data: { label: "Node 1" } },
@@ -18,6 +24,7 @@ const initialEdges = [{ id: "n1-n2", source: "n1", target: "n2" }];
 export default function AgentBuilderPage() {
   const [nodes, setNodes] = useState(initialNodes);
   const [edges, setEdges] = useState(initialEdges);
+  const { theme } = useTheme();
 
   const onNodesChange = useCallback(
     (changes: any) =>
@@ -43,8 +50,13 @@ export default function AgentBuilderPage() {
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        colorMode={theme as ColorMode}
         fitView
-      />
+      >
+        <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
+        <Controls />
+        {/* <MiniMap /> */}
+      </ReactFlow>
     </div>
   );
 }
