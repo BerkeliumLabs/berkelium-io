@@ -15,6 +15,8 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
 import { AGENT_NODES } from "./agent-nodes";
+import { Button } from "@/components/ui/button";
+import { Plus } from "lucide-react";
 
 const initialNodes = AGENT_NODES;
 const initialEdges = [{ id: "n1-n2", source: "n1", target: "n2" }];
@@ -54,6 +56,13 @@ export default function AgentBuilderPage() {
         <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
         <Controls />
         <MiniMap />
+        <Button
+          className="absolute top-4 right-4 cursor-pointer z-50"
+          variant={"secondary"}
+          size={"icon"}
+        >
+          <Plus />
+        </Button>
       </ReactFlow>
     </div>
   );
