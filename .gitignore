@@ -50,3 +50,9 @@ wheels/
 
 # Virtual Environment
 .venv
+
+# LiteRT-LM models, compiled cache, and backend logs
+backend/static/models/*.litertlm
+backend/static/cache/*
+!backend/static/cache/.gitkeep
+backend/logs/

@@ -1,0 +1,89 @@
+"""FastAPI application factory, lifespan management, and request correlation middleware."""
+
+from __future__ import annotations
+
+import logging
+import shutil
+import tempfile
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request, Response
+
+from backend.app.api.chat import router as chat_router
+from backend.app.api.health import router as health_router
+from backend.app.api.models import router as models_router
+from backend.app.config import Settings, get_settings
+from backend.app.core.errors import register_exception_handlers
+from backend.app.core.logging import configure_logging, log_startup_banner, request_id_var
+from backend.app.engine.manager import EngineManager
+from backend.app.engine.runner import EngineRunner
+
+logger = logging.getLogger("berkelium.app")
+
+
+def _sweep_stale_media_dirs() -> None:
+    """Remove leftover ``berkelium-media-*`` temp directories from previous crashes."""
+    tmp_root = Path(tempfile.gettempdir())
+    for entry in tmp_root.glob("berkelium-media-*"):
+        if entry.is_dir():
+            try:
+                shutil.rmtree(entry, ignore_errors=True)
+            except Exception as exc:
+                logger.debug("Could not remove stale temp dir %s: %s", entry, exc)
+
+
+def create_app(
+    settings: Settings | None = None,
+    engine_manager: EngineManager | None = None,
+    *,
+    start_background_load: bool = True,
+) -> FastAPI:
+    """Build and configure the FastAPI application."""
+    cfg = settings or get_settings()
+    configure_logging(cfg)
+    manager = engine_manager or EngineManager(cfg)
+    runner = EngineRunner(
+        max_concurrency=cfg.max_concurrency,
+        max_queue=cfg.max_queue,
+        timeout=cfg.request_timeout_seconds,
+    )
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        log_startup_banner(cfg)
+        _sweep_stale_media_dirs()
+        if start_background_load:
+            manager.start_background_load()
+        yield
+        await manager.close()
+
+    app = FastAPI(
+        title="Berkelium OpenAI-Compatible Inference API",
+        version=cfg.app_version,
+        lifespan=lifespan,
+    )
+    app.state.settings = cfg
+    app.state.engine_manager = manager
+    app.state.engine_runner = runner
+
+    @app.middleware("http")
+    async def request_id_middleware(
+        request: Request, call_next: Callable[[Request], Awaitable[Response]]
+    ) -> Response:
+        req_id = request.headers.get("X-Request-ID") or f"req_{uuid.uuid4().hex[:12]}"
+        token = request_id_var.set(req_id)
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            return response
+        finally:
+            request_id_var.reset(token)
+
+    register_exception_handlers(app)
+    app.include_router(health_router)
+    app.include_router(models_router)
+    app.include_router(chat_router)
+    return app

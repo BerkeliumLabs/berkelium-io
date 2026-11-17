@@ -1,0 +1,18 @@
+services:
+  berkelium-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${PORT:-8742}:8742"
+    environment:
+      PORT: "8742"
+      LITERT_BACKEND: "${LITERT_BACKEND:-auto}"
+      LITERT_MTP: "${LITERT_MTP:-auto}"
+      LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+      LOG_FORMAT: "${LOG_FORMAT:-text}"
+    volumes:
+      - ./backend/static/models:/app/backend/static/models
+      - ./backend/static/cache:/app/backend/static/cache
+    stop_grace_period: 30s
+    restart: unless-stopped
