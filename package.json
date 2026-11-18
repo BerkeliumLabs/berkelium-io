@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "dev": "npm-run-all --parallel dev:next fastapi",
-    "fastapi": "uv run -p .venv ./backend/main.py",
+    "fastapi": "uv run -p .venv python -m backend.main",
     "build": "npm-run-all -s build:next build:fastapi",
     "build:fastapi": "uv run -p .venv ./backend/build.py",
     "setup": "pnpm install && uv venv && uv sync"
