@@ -20,6 +20,7 @@ from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, log_startup_banner, request_id_var
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
+from backend.app.services.model_download import ModelManagementService
 
 logger = logging.getLogger("berkelium.app")
 
@@ -68,6 +69,7 @@ def create_app(
     app.state.settings = cfg
     app.state.engine_manager = manager
     app.state.engine_runner = runner
+    app.state.model_service = ModelManagementService(cfg, manager)
 
     @app.middleware("http")
     async def request_id_middleware(

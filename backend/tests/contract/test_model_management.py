@@ -1,0 +1,130 @@
+"""Contract tests for model download, listing, and deletion endpoints."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app.config import Settings
+from backend.app.factory import create_app
+
+
+def _make_client(tmp_path: Path) -> tuple[TestClient, Path]:
+    models_dir = tmp_path / "models"
+    cache_dir = tmp_path / "cache"
+    models_dir.mkdir(parents=True, exist_ok=True)
+    cfg = Settings(litert_models_dir=models_dir, litert_cache_dir=cache_dir)
+    app = create_app(settings=cfg, start_background_load=False)
+    return TestClient(app), models_dir
+
+
+def _parse_sse(body: str) -> list[dict[str, Any]]:
+    events: list[dict[str, Any]] = []
+    for line in body.splitlines():
+        if line.startswith("data: "):
+            events.append(json.loads(line[len("data: ") :]))
+    return events
+
+
+def test_download_endpoint_streams_sse_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fake_hf_hub_download(**kwargs: Any) -> str:
+        bar = kwargs["tqdm_class"](total=100, desc="demo.litertlm")
+        bar.update(40)
+        bar.update(60)
+        bar.close()
+        out = Path(kwargs["local_dir"]) / kwargs["filename"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"model-bytes")
+        return str(out)
+
+    monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", fake_hf_hub_download)
+    tc, models_dir = _make_client(tmp_path)
+
+    with tc:
+        resp = tc.post(
+            "/v1/models/download",
+            json={"repo_id": "google/demo", "filename": "demo.litertlm"},
+        )
+        assert resp.status_code == 200
+        assert resp.headers["content-type"].startswith("text/event-stream")
+        events = _parse_sse(resp.text)
+        assert events[0]["event"] == "started"
+        assert any(e["event"] == "progress" and e["percent"] == 40.0 for e in events)
+        assert events[-1]["event"] == "completed"
+        assert (models_dir / "demo.litertlm").is_file()
+
+
+def test_download_endpoint_rejects_invalid_repo_and_traversal(tmp_path: Path) -> None:
+    tc, _ = _make_client(tmp_path)
+    with tc:
+        bad_repo = tc.post("/v1/models/download", json={"repo_id": "../evil"})
+        assert bad_repo.status_code == 400
+        assert bad_repo.json()["error"]["param"] == "repo_id"
+
+        bad_file = tc.post(
+            "/v1/models/download",
+            json={"repo_id": "google/demo", "filename": "../../etc/passwd"},
+        )
+        assert bad_file.status_code == 400
+        assert bad_file.json()["error"]["param"] == "filename"
+
+
+def test_list_downloaded_models_endpoint(tmp_path: Path) -> None:
+    tc, models_dir = _make_client(tmp_path)
+    with tc:
+        empty_resp = tc.get("/v1/models/downloaded")
+        assert empty_resp.status_code == 200
+        assert empty_resp.json()["object"] == "list"
+        assert empty_resp.json()["data"] == []
+
+        (models_dir / "alpha.litertlm").write_bytes(b"0123456789")
+        (models_dir / ".huggingface").mkdir()
+        (models_dir / ".huggingface" / "ignored.txt").write_bytes(b"x")
+
+        populated = tc.get("/v1/models/downloaded")
+        assert populated.status_code == 200
+        data = populated.json()["data"]
+        assert len(data) == 1
+        assert data[0]["id"] == "alpha.litertlm"
+        assert data[0]["size_bytes"] == 10
+        assert data[0]["loaded"] is False
+
+        # Ensure OpenAI-compatible GET /v1/models still works
+        openai_list = tc.get("/v1/models")
+        assert openai_list.status_code == 200
+        assert openai_list.json()["object"] == "list"
+
+
+def test_delete_model_endpoint_success_404_and_409(tmp_path: Path) -> None:
+    tc, models_dir = _make_client(tmp_path)
+    (models_dir / "removable.litertlm").write_bytes(b"bye")
+
+    with tc:
+        # Delete existing unloaded model
+        ok = tc.delete("/v1/models/removable.litertlm")
+        assert ok.status_code == 200
+        assert ok.json()["deleted"] is True
+        assert not (models_dir / "removable.litertlm").exists()
+
+        # Delete missing model -> 404
+        missing = tc.delete("/v1/models/removable.litertlm")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "model_not_found"
+
+        # Delete loaded model -> 409
+        (models_dir / "loaded.litertlm").write_bytes(b"in-use")
+        from backend.app.engine.manager import EngineStatus
+
+        tc.app.state.engine_manager._status = EngineStatus(  # type: ignore[attr-defined]
+            state="ready", active_model="loaded"
+        )
+        conflict = tc.delete("/v1/models/loaded.litertlm")
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "model_in_use"
+        assert (models_dir / "loaded.litertlm").exists()
