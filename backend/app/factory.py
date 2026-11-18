@@ -15,7 +15,9 @@ from fastapi import FastAPI, Request, Response
 from backend.app.api.chat import router as chat_router
 from backend.app.api.health import router as health_router
 from backend.app.api.models import router as models_router
+from backend.app.api.platform_models import router as platform_models_router
 from backend.app.config import Settings, get_settings
+from backend.app.core.auth import JWKSVerifier
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, log_startup_banner, request_id_var
 from backend.app.engine.manager import EngineManager
@@ -70,6 +72,7 @@ def create_app(
     app.state.engine_manager = manager
     app.state.engine_runner = runner
     app.state.model_service = ModelManagementService(cfg, manager)
+    app.state.jwks_verifier = JWKSVerifier(cfg)
 
     @app.middleware("http")
     async def request_id_middleware(
@@ -87,5 +90,6 @@ def create_app(
     register_exception_handlers(app)
     app.include_router(health_router)
     app.include_router(models_router)
+    app.include_router(platform_models_router)
     app.include_router(chat_router)
     return app

@@ -57,3 +57,9 @@ backend/static/models/*.litertlm
 backend/static/cache/*
 !backend/static/cache/.gitkeep
 backend/logs/
+
+# Local SQLite database
+/data/
+*.db
+*.db-wal
+*.db-shm

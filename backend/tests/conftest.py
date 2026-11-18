@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+import jwt
 import litert_lm
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from backend.app.config import Settings
+from backend.app.core.auth import JWKSVerifier
 from backend.app.engine.manager import EngineManager
 from backend.app.factory import create_app
 
@@ -197,3 +201,58 @@ def client(app_with_fake_engine: tuple[Any, FakeEngine]) -> Iterator[TestClient]
     app, _ = app_with_fake_engine
     with TestClient(app) as tc:
         yield tc
+
+
+@pytest.fixture(scope="session")
+def jwt_keypair() -> tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey]:
+    """Ephemeral RSA keypair for offline BetterAuth JWT tests."""
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    return private_key, private_key.public_key()
+
+
+@pytest.fixture
+def make_jwt_token(
+    jwt_keypair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey],
+) -> Callable[..., str]:
+    """Factory returning signed BetterAuth-style JWTs for tests."""
+    private_key, _ = jwt_keypair
+
+    def _make(
+        *,
+        user_id: str = "user-1",
+        email: str = "admin@berkelium.local",
+        name: str = "Test User",
+        role: str = "superadmin",
+        issuer: str = "http://localhost:3000",
+        audience: str = "berkelium-api",
+        expires_delta: timedelta = timedelta(minutes=15),
+    ) -> str:
+        now = datetime.now(timezone.utc)
+        payload = {
+            "sub": user_id,
+            "id": user_id,
+            "email": email,
+            "name": name,
+            "role": role,
+            "iss": issuer,
+            "aud": audience,
+            "iat": int(now.timestamp()),
+            "exp": int((now + expires_delta).timestamp()),
+        }
+        return jwt.encode(payload, private_key, algorithm="RS256")
+
+    return _make
+
+
+@pytest.fixture
+def mock_jwks(
+    monkeypatch: pytest.MonkeyPatch,
+    jwt_keypair: tuple[rsa.RSAPrivateKey, rsa.RSAPublicKey],
+) -> None:
+    """Patch JWKSVerifier.get_signing_key to use the ephemeral test public key."""
+    _, public_key = jwt_keypair
+    monkeypatch.setattr(
+        JWKSVerifier,
+        "get_signing_key",
+        lambda _self, _token: public_key,
+    )

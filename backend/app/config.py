@@ -52,6 +52,12 @@ class Settings(BaseSettings):
     log_payloads: bool = False
     log_file: Path | None = None
 
+    # BetterAuth JWT / JWKS
+    better_auth_url: str = "http://localhost:3000"
+    better_auth_jwks_url: str | None = None
+    better_auth_issuer: str | None = None
+    better_auth_audience: str = "berkelium-api"
+
 
 def get_settings() -> Settings:
     """Return a fresh Settings instance."""

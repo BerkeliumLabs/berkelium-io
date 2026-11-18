@@ -1,8 +1,9 @@
-"""Contract tests for model download, listing, and deletion endpoints."""
+"""Contract tests for platform-guarded model management and OpenAI model separation."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -30,8 +31,36 @@ def _parse_sse(body: str) -> list[dict[str, Any]]:
     return events
 
 
+def test_platform_model_routes_require_auth_and_permission(
+    tmp_path: Path,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
+) -> None:
+    tc, _ = _make_client(tmp_path)
+    with tc:
+        # Unauthenticated -> 401
+        assert tc.get("/api/platform/models/downloaded").status_code == 401
+        assert tc.post("/api/platform/models/download", json={"repo_id": "google/demo"}).status_code == 401
+        assert tc.delete("/api/platform/models/demo.litertlm").status_code == 401
+
+        # Unknown role lacking models:manage -> 403
+        bad_role_token = make_jwt_token(role="guest")
+        resp = tc.get(
+            "/api/platform/models/downloaded",
+            headers={"Authorization": f"Bearer {bad_role_token}"},
+        )
+        assert resp.status_code == 403
+
+        # Public /health and decoupled /v1/models remain accessible without platform auth
+        assert tc.get("/health").status_code == 200
+        assert tc.get("/v1/models").status_code == 200
+
+
 def test_download_endpoint_streams_sse_progress(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
 ) -> None:
     def fake_hf_hub_download(**kwargs: Any) -> str:
         bar = kwargs["tqdm_class"](total=100, desc="demo.litertlm")
@@ -45,11 +74,13 @@ def test_download_endpoint_streams_sse_progress(
 
     monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", fake_hf_hub_download)
     tc, models_dir = _make_client(tmp_path)
+    token = make_jwt_token(role="developer")
 
     with tc:
         resp = tc.post(
-            "/v1/models/download",
+            "/api/platform/models/download",
             json={"repo_id": "google/demo", "filename": "demo.litertlm"},
+            headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/event-stream")
@@ -60,25 +91,42 @@ def test_download_endpoint_streams_sse_progress(
         assert (models_dir / "demo.litertlm").is_file()
 
 
-def test_download_endpoint_rejects_invalid_repo_and_traversal(tmp_path: Path) -> None:
+def test_download_endpoint_rejects_invalid_repo_and_traversal(
+    tmp_path: Path,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
+) -> None:
     tc, _ = _make_client(tmp_path)
+    token = make_jwt_token(role="admin")
+    headers = {"Authorization": f"Bearer {token}"}
     with tc:
-        bad_repo = tc.post("/v1/models/download", json={"repo_id": "../evil"})
+        bad_repo = tc.post(
+            "/api/platform/models/download",
+            json={"repo_id": "../evil"},
+            headers=headers,
+        )
         assert bad_repo.status_code == 400
         assert bad_repo.json()["error"]["param"] == "repo_id"
 
         bad_file = tc.post(
-            "/v1/models/download",
+            "/api/platform/models/download",
             json={"repo_id": "google/demo", "filename": "../../etc/passwd"},
+            headers=headers,
         )
         assert bad_file.status_code == 400
         assert bad_file.json()["error"]["param"] == "filename"
 
 
-def test_list_downloaded_models_endpoint(tmp_path: Path) -> None:
+def test_list_downloaded_models_endpoint(
+    tmp_path: Path,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
+) -> None:
     tc, models_dir = _make_client(tmp_path)
+    token = make_jwt_token(role="superadmin")
+    headers = {"Authorization": f"Bearer {token}"}
     with tc:
-        empty_resp = tc.get("/v1/models/downloaded")
+        empty_resp = tc.get("/api/platform/models/downloaded", headers=headers)
         assert empty_resp.status_code == 200
         assert empty_resp.json()["object"] == "list"
         assert empty_resp.json()["data"] == []
@@ -87,7 +135,7 @@ def test_list_downloaded_models_endpoint(tmp_path: Path) -> None:
         (models_dir / ".huggingface").mkdir()
         (models_dir / ".huggingface" / "ignored.txt").write_bytes(b"x")
 
-        populated = tc.get("/v1/models/downloaded")
+        populated = tc.get("/api/platform/models/downloaded", headers=headers)
         assert populated.status_code == 200
         data = populated.json()["data"]
         assert len(data) == 1
@@ -101,19 +149,25 @@ def test_list_downloaded_models_endpoint(tmp_path: Path) -> None:
         assert openai_list.json()["object"] == "list"
 
 
-def test_delete_model_endpoint_success_404_and_409(tmp_path: Path) -> None:
+def test_delete_model_endpoint_success_404_and_409(
+    tmp_path: Path,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
+) -> None:
     tc, models_dir = _make_client(tmp_path)
     (models_dir / "removable.litertlm").write_bytes(b"bye")
+    token = make_jwt_token(role="admin")
+    headers = {"Authorization": f"Bearer {token}"}
 
     with tc:
         # Delete existing unloaded model
-        ok = tc.delete("/v1/models/removable.litertlm")
+        ok = tc.delete("/api/platform/models/removable.litertlm", headers=headers)
         assert ok.status_code == 200
         assert ok.json()["deleted"] is True
         assert not (models_dir / "removable.litertlm").exists()
 
         # Delete missing model -> 404
-        missing = tc.delete("/v1/models/removable.litertlm")
+        missing = tc.delete("/api/platform/models/removable.litertlm", headers=headers)
         assert missing.status_code == 404
         assert missing.json()["error"]["code"] == "model_not_found"
 
@@ -124,7 +178,7 @@ def test_delete_model_endpoint_success_404_and_409(tmp_path: Path) -> None:
         tc.app.state.engine_manager._status = EngineStatus(  # type: ignore[attr-defined]
             state="ready", active_model="loaded"
         )
-        conflict = tc.delete("/v1/models/loaded.litertlm")
+        conflict = tc.delete("/api/platform/models/loaded.litertlm", headers=headers)
         assert conflict.status_code == 409
         assert conflict.json()["error"]["code"] == "model_in_use"
         assert (models_dir / "loaded.litertlm").exists()

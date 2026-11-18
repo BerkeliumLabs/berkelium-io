@@ -1,36 +1,82 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Berkelium
+
+Full-stack AI Agent Builder & Inference Platform (Next.js frontend + FastAPI LiteRT-LM backend).
 
 ## Getting Started
 
-First, run the development server:
+Install dependencies:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+pnpm setup
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Copy `.env.example` to `.env` and configure your environment variables (see [Authentication & Database Configuration](#authentication--database-configuration) below).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Push the database schema and start the development servers:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+pnpm exec drizzle-kit push
+pnpm dev
+```
 
-## Learn More
+Open [http://localhost:3000](http://localhost:3000) in your browser. All dashboard routes are protected; unauthenticated requests redirect to `/login` and return to your requested page after sign-in.
 
-To learn more about Next.js, take a look at the following resources:
+---
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Authentication & Database Configuration
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Berkelium uses **BetterAuth** (email/password primary authentication + JWT/JWKS for FastAPI) backed by **Drizzle ORM**.
 
-## Deploy on Vercel
+### 1. Super Admin Seeding & Auth Variables
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+On first startup (when no `superadmin` exists in the database), Berkelium automatically seeds a single `superadmin` account. Configure it via `.env`:
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Variable | Required | Default | Description |
+| --- | --- | --- | --- |
+| `BETTER_AUTH_SECRET` | Yes (prod) | Dev fallback | 32+ char random secret used to sign BetterAuth sessions |
+| `BETTER_AUTH_URL` | No | `http://localhost:3000` | Base URL for BetterAuth & JWT `iss` claim |
+| `NEXT_PUBLIC_BETTER_AUTH_URL` | No | `http://localhost:3000` | Client-side BetterAuth base URL |
+| `SUPER_ADMIN_EMAIL` | No | `admin@berkelium.local` | Email for the seeded `superadmin` account |
+| `SUPER_ADMIN_PASSWORD` | No | `ChangeMe123!` | Initial password for the seeded `superadmin` account |
+| `SUPER_ADMIN_NAME` | No | `Super Admin` | Display name for the seeded `superadmin` account |
+
+> **Note**: Only one `superadmin` account can exist. `superadmin` can add/delete `admin` and `developer` users in **Users** (`/users`), while `admin` can add/delete `developer` users only.
+
+### 2. Database Setup (`MINIMUM_INSTALLATION_MODE`)
+
+Database selection is controlled by `MINIMUM_INSTALLATION_MODE` (shared across authentication and application data):
+
+- **Minimum Mode (Default — `MINIMUM_INSTALLATION_MODE=true`)**:
+  Uses local **SQLite** via Drizzle ORM with zero external database setup.
+  ```env
+  MINIMUM_INSTALLATION_MODE=true
+  DATABASE_SQLITE_PATH=./data/berkelium.db
+  ```
+- **PostgreSQL Mode (`MINIMUM_INSTALLATION_MODE=false`)**:
+  Switches Drizzle ORM to **PostgreSQL**. Provide either `DATABASE_URL` or the individual `POSTGRES_*` variables:
+  ```env
+  MINIMUM_INSTALLATION_MODE=false
+  DATABASE_URL=postgresql://postgres:postgres@localhost:5432/berkelium
+  # Or specify individual connection fields:
+  # POSTGRES_HOST=localhost
+  # POSTGRES_PORT=5432
+  # POSTGRES_USER=postgres
+  # POSTGRES_PASSWORD=postgres
+  # POSTGRES_DB=berkelium
+  ```
+
+After changing `MINIMUM_INSTALLATION_MODE` or updating the schema, push the schema to the active database:
+
+```bash
+pnpm exec drizzle-kit push
+```
+
+---
+
+## Common Commands
+
+- **Dev (Next.js + FastAPI)**: `pnpm dev`
+- **Build**: `pnpm build`
+- **Backend Tests**: `uv run pytest backend/tests`
+- **Lint**: `pnpm lint` and `uv run ruff check backend`
+- **Typecheck**: `npx tsc --noEmit` and `uv run mypy backend/app`
