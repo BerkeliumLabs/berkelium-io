@@ -11,6 +11,9 @@ import {
   MiniMap,
   BackgroundVariant,
   ColorMode,
+  type OnNodesChange,
+  type OnEdgesChange,
+  type OnConnect,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { useTheme } from "next-themes";
@@ -26,18 +29,18 @@ export default function AgentBuilderPage() {
   const [edges, setEdges] = useState(initialEdges);
   const { theme } = useTheme();
 
-  const onNodesChange = useCallback(
-    (changes: any) =>
+  const onNodesChange: OnNodesChange<(typeof initialNodes)[number]> = useCallback(
+    (changes) =>
       setNodes((nodesSnapshot) => applyNodeChanges(changes, nodesSnapshot)),
     []
   );
-  const onEdgesChange = useCallback(
-    (changes: any) =>
+  const onEdgesChange: OnEdgesChange<(typeof initialEdges)[number]> = useCallback(
+    (changes) =>
       setEdges((edgesSnapshot) => applyEdgeChanges(changes, edgesSnapshot)),
     []
   );
-  const onConnect = useCallback(
-    (params: any) =>
+  const onConnect: OnConnect = useCallback(
+    (params) =>
       setEdges((edgesSnapshot) => addEdge(params, edgesSnapshot)),
     []
   );

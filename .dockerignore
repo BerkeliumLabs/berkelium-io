@@ -1,0 +1,11 @@
+.git
+.venv
+node_modules
+.next
+backend/logs
+backend/static/models/*.litertlm
+backend/static/cache/*
+!backend/static/cache/.gitkeep
+__pycache__
+*.pyc
+.env
