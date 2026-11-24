@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import time
 from collections.abc import Callable, Coroutine
@@ -33,6 +34,7 @@ class AuthenticatedUser:
     role: str
     tenant_id: str | None = None
     auth_method: str = "jwt"
+    api_key_id: str | None = None
 
 
 class JWKSVerifier:
@@ -177,6 +179,7 @@ class ApiKeyVerifier:
             role="developer",
             tenant_id=tenant_id,
             auth_method="api_key",
+            api_key_id=key_id,
         )
         if self.cache_ttl_seconds > 0:
             self._cache[cache_key] = (now + self.cache_ttl_seconds, principal)
@@ -222,3 +225,42 @@ def require_permission(
         return user
 
     return _dependency
+
+
+@dataclass(frozen=True)
+class AnalyticsPrincipal:
+    """Resolved caller identity and tenant scope for analytics queries."""
+
+    user_id: str
+    role: str
+    allowed_tenant_ids: list[str] | None  # None = unrestricted (admin/superadmin)
+
+
+async def get_analytics_principal(request: Request) -> AnalyticsPrincipal:
+    """Authenticate analytics callers via internal BFF secret or Bearer token."""
+    internal_secret = request.headers.get("X-Internal-Secret")
+    if internal_secret is not None:
+        expected = request.app.state.settings.resolved_internal_api_secret
+        if not hmac.compare_digest(internal_secret, expected):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid internal authentication secret.",
+            )
+        user_id = (request.headers.get("X-Analytics-User-Id") or "").strip()
+        role = (request.headers.get("X-Analytics-User-Role") or "developer").strip()
+        if not user_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing analytics user identity.",
+            )
+        if role in ("admin", "superadmin"):
+            return AnalyticsPrincipal(user_id=user_id, role=role, allowed_tenant_ids=None)
+        raw_tenants = request.headers.get("X-Analytics-Allowed-Tenants") or ""
+        allowed = [t.strip() for t in raw_tenants.split(",") if t.strip()]
+        return AnalyticsPrincipal(user_id=user_id, role=role, allowed_tenant_ids=allowed)
+
+    user = await get_current_user(request)
+    if user.role in ("admin", "superadmin"):
+        return AnalyticsPrincipal(user_id=user.id, role=user.role, allowed_tenant_ids=None)
+    allowed = [user.tenant_id] if user.tenant_id else []
+    return AnalyticsPrincipal(user_id=user.id, role=user.role, allowed_tenant_ids=allowed)

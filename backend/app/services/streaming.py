@@ -8,7 +8,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -51,6 +51,22 @@ class _ErrorEvent:
     exc: Exception
 
 
+@dataclass(frozen=True)
+class StreamTelemetry:
+    """Telemetry captured during a streaming chat completion."""
+
+    status: Literal["success", "error"]
+    http_status: int
+    error_type: str | None
+    prompt_tokens: int
+    completion_tokens: int
+    reasoning_tokens: int
+    total_tokens: int
+    latency_ms: float
+    ttft_ms: float | None
+    tokens_per_sec: float
+
+
 _StreamItem = _ChunkEvent | _DoneEvent | _ErrorEvent | None
 
 
@@ -73,10 +89,17 @@ async def stream_chat_completion(
     tools: list[Any] | None = None,
     constrained_config: litert_lm.ConstrainedDecodingConfig | None = None,
     response_format: litert_lm.ResponseFormat | None = None,
+    on_complete: Callable[[StreamTelemetry], None] | None = None,
 ) -> AsyncIterator[str]:
     """Stream ``chat.completion.chunk`` SSE events with disconnect cancellation."""
     completion_id = f"chatcmpl-{uuid.uuid4().hex[:24]}"
     created = int(time.time())
+    start_perf = time.perf_counter()
+    first_token_perf: float | None = None
+    final_usage: Usage | None = None
+    stream_status: Literal["success", "error"] = "error"
+    http_status = 499
+    error_type: str | None = "client_disconnected"
     loop = asyncio.get_running_loop()
     queue: asyncio.Queue[_StreamItem] = asyncio.Queue()
     cancel_event = threading.Event()
@@ -177,6 +200,8 @@ async def stream_chat_completion(
                 break
 
             if isinstance(item, _ChunkEvent):
+                if first_token_perf is None and (item.thought or item.text or item.tool_calls):
+                    first_token_perf = time.perf_counter()
                 if item.thought:
                     c = ChatCompletionChunk(
                         id=completion_id,
@@ -220,6 +245,10 @@ async def stream_chat_completion(
                     )
                     yield _sse_line(c.model_dump(exclude_none=True))
             elif isinstance(item, _DoneEvent):
+                final_usage = item.usage
+                stream_status = "success"
+                http_status = 200
+                error_type = None
                 final_choice = ChatCompletionChunk(
                     id=completion_id,
                     created=created,
@@ -243,6 +272,9 @@ async def stream_chat_completion(
                 yield "data: [DONE]\n\n"
             elif isinstance(item, _ErrorEvent):
                 err = map_engine_error(item.exc)
+                stream_status = "error"
+                http_status = err.status_code
+                error_type = err.code
                 logger.error("Mid-stream error (%s): %s", err.code, err.message)
                 yield _sse_line(err.to_dict())
                 yield "data: [DONE]\n\n"
@@ -250,3 +282,38 @@ async def stream_chat_completion(
     finally:
         cancel_event.set()
         await asyncio.to_thread(thread.join, 2.0)
+        if on_complete is not None:
+            end_perf = time.perf_counter()
+            latency_ms = max(0.0, (end_perf - start_perf) * 1000.0)
+            ttft_ms = (
+                max(0.0, (first_token_perf - start_perf) * 1000.0)
+                if first_token_perf is not None
+                else None
+            )
+            prompt_tokens = final_usage.prompt_tokens if final_usage else 0
+            completion_tokens = final_usage.completion_tokens if final_usage else 0
+            reasoning_tokens = (
+                final_usage.completion_tokens_details.reasoning_tokens
+                if final_usage and final_usage.completion_tokens_details
+                else 0
+            )
+            total_tokens = final_usage.total_tokens if final_usage else 0
+            elapsed_sec = max(end_perf - start_perf, 1e-6)
+            tps = (completion_tokens / elapsed_sec) if completion_tokens > 0 else 0.0
+            try:
+                on_complete(
+                    StreamTelemetry(
+                        status=stream_status,
+                        http_status=http_status,
+                        error_type=error_type,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        reasoning_tokens=reasoning_tokens,
+                        total_tokens=total_tokens,
+                        latency_ms=latency_ms,
+                        ttft_ms=ttft_ms,
+                        tokens_per_sec=tps,
+                    )
+                )
+            except Exception as exc:
+                logger.warning("Failed to emit stream telemetry: %s", exc)

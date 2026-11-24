@@ -2,11 +2,14 @@
 
 import * as React from "react";
 import {
+  BarChart3,
   BookOpen,
   Bot,
   Building2,
+  ChevronRight,
   Frame,
   KeyRound,
+  LayoutDashboard,
   Map,
   PieChart,
   Settings2,
@@ -22,6 +25,11 @@ import { NavProjects } from "@/components/nav-projects";
 import { NavUser } from "@/components/nav-user";
 import { TeamSwitcher } from "@/components/team-switcher";
 import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
+import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
@@ -31,6 +39,9 @@ import {
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
+  SidebarMenuSub,
+  SidebarMenuSubButton,
+  SidebarMenuSubItem,
   SidebarRail,
 } from "@/components/ui/sidebar";
 
@@ -170,11 +181,89 @@ export function AppSidebar({ user, ...props }: AppSidebarProps) {
         <TeamSwitcher />
       </SidebarHeader>
       <SidebarContent>
+        <SidebarGroup>
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                asChild
+                tooltip="Dashboard"
+                isActive={pathname === "/"}
+              >
+                <Link
+                  href="/"
+                  aria-current={pathname === "/" ? "page" : undefined}
+                >
+                  <LayoutDashboard aria-hidden="true" />
+                  <span>Dashboard</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+        </SidebarGroup>
         <NavMain items={data.navMain} />
         {canManageApiKeys ? (
           <SidebarGroup>
             <SidebarGroupLabel>Platform</SidebarGroupLabel>
             <SidebarMenu>
+              <Collapsible
+                asChild
+                defaultOpen={pathname.startsWith("/analytics")}
+                className="group/collapsible"
+              >
+                <SidebarMenuItem>
+                  <CollapsibleTrigger asChild>
+                    <SidebarMenuButton
+                      tooltip="Analytics"
+                      isActive={pathname.startsWith("/analytics")}
+                    >
+                      <BarChart3 aria-hidden="true" />
+                      <span>Analytics</span>
+                      <ChevronRight
+                        aria-hidden="true"
+                        className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90"
+                      />
+                    </SidebarMenuButton>
+                  </CollapsibleTrigger>
+                  <CollapsibleContent>
+                    <SidebarMenuSub>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton
+                          asChild
+                          isActive={pathname === "/analytics/models"}
+                        >
+                          <Link
+                            href="/analytics/models"
+                            aria-current={
+                              pathname === "/analytics/models"
+                                ? "page"
+                                : undefined
+                            }
+                          >
+                            <span>By Model</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                      <SidebarMenuSubItem>
+                        <SidebarMenuSubButton
+                          asChild
+                          isActive={pathname === "/analytics/tenants"}
+                        >
+                          <Link
+                            href="/analytics/tenants"
+                            aria-current={
+                              pathname === "/analytics/tenants"
+                                ? "page"
+                                : undefined
+                            }
+                          >
+                            <span>By Tenant</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    </SidebarMenuSub>
+                  </CollapsibleContent>
+                </SidebarMenuItem>
+              </Collapsible>
               <SidebarMenuItem>
                 <SidebarMenuButton
                   asChild

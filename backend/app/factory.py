@@ -12,6 +12,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
 
+from backend.app.api.analytics import router as analytics_router
 from backend.app.api.chat import router as chat_router
 from backend.app.api.health import router as health_router
 from backend.app.api.models import router as models_router
@@ -22,6 +23,7 @@ from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, log_startup_banner, request_id_var
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
+from backend.app.services.analytics_store import AnalyticsStore
 from backend.app.services.model_download import ModelManagementService
 
 logger = logging.getLogger("berkelium.app")
@@ -53,15 +55,21 @@ def create_app(
         max_queue=cfg.max_queue,
         timeout=cfg.request_timeout_seconds,
     )
+    analytics_store = AnalyticsStore(
+        db_path=cfg.analytics_db_path,
+        retention_days=cfg.analytics_retention_days,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         log_startup_banner(cfg)
         _sweep_stale_media_dirs()
+        await analytics_store.start()
         if start_background_load:
             manager.start_background_load()
         yield
         await manager.close()
+        await analytics_store.close()
 
     app = FastAPI(
         title="Berkelium OpenAI-Compatible Inference API",
@@ -71,6 +79,7 @@ def create_app(
     app.state.settings = cfg
     app.state.engine_manager = manager
     app.state.engine_runner = runner
+    app.state.analytics_store = analytics_store
     app.state.model_service = ModelManagementService(cfg, manager)
     app.state.jwks_verifier = JWKSVerifier(cfg)
     app.state.api_key_verifier = ApiKeyVerifier(cfg)
@@ -93,4 +102,5 @@ def create_app(
     app.include_router(models_router)
     app.include_router(platform_models_router)
     app.include_router(chat_router)
+    app.include_router(analytics_router)
     return app

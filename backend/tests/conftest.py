@@ -172,6 +172,7 @@ def test_settings(tmp_path: Path, models_dir: Path) -> Settings:
         litert_cache_dir=cdir,
         litert_backend="cpu",
         litert_mtp="off",
+        analytics_db_path=tmp_path / "analytics.duckdb",
         log_level="INFO",
     )
 

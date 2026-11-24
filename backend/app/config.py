@@ -61,6 +61,10 @@ class Settings(BaseSettings):
     better_auth_secret: str = "berkelium-dev-secret-change-in-production-min-32-chars"
     api_key_cache_ttl_seconds: float = Field(default=30.0, ge=0.0)
 
+    # Usage Analytics (DuckDB)
+    analytics_db_path: Path = Path(__file__).resolve().parents[2] / "data" / "analytics.duckdb"
+    analytics_retention_days: int = Field(default=90, ge=1)
+
     @property
     def resolved_internal_api_secret(self) -> str:
         """Return the shared secret used for internal Next.js verification calls."""
