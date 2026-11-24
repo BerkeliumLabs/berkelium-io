@@ -20,6 +20,7 @@ class ModelCapabilitiesSchema(BaseModel):
     video: bool = False
     reasoning: bool = True
     tools: bool = True
+    embeddings: bool = False
 
 
 class ModelObject(BaseModel):
@@ -29,6 +30,7 @@ class ModelObject(BaseModel):
     object: Literal["model"] = "model"
     created: int
     owned_by: str = "local"
+    kind: Literal["chat", "embedding"] = "chat"
     loaded: bool = False
     capabilities: ModelCapabilitiesSchema | None = None
 
@@ -133,6 +135,7 @@ class CuratedModelInfo(BaseModel):
     filename: str
     parameter_size: str
     description: str
+    kind: Literal["chat", "embedding"] = "chat"
     downloaded: bool = False
     downloading: bool = False
     loaded: bool = False

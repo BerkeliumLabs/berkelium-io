@@ -7,7 +7,7 @@ import logging
 import time
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -18,7 +18,6 @@ from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
 from backend.app.schemas.analytics import InferenceEventRecord
 from backend.app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse
-from backend.app.services.analytics_store import AnalyticsStore
 from backend.app.services.chat_service import (
     build_litert_history,
     build_sampler_config,
@@ -27,6 +26,7 @@ from backend.app.services.chat_service import (
 )
 from backend.app.services.streaming import StreamTelemetry, stream_chat_completion
 from backend.app.services.structured import prepare_structured_output
+from backend.app.services.telemetry import caller_fields, enqueue_telemetry
 from backend.app.services.tools import prepare_tools
 
 logger = logging.getLogger("berkelium.api.chat")
@@ -42,23 +42,6 @@ def _warn_ignored_extra_params(body: ChatCompletionRequest) -> None:
         )
 
 
-def _enqueue_telemetry(request: Request, event: InferenceEventRecord) -> None:
-    store: AnalyticsStore | None = getattr(request.app.state, "analytics_store", None)
-    if store is not None:
-        store.enqueue_event(event)
-
-
-def _caller_fields(
-    user: AuthenticatedUser | None,
-) -> tuple[str | None, str | None, str | None, Literal["jwt", "api_key", "anonymous"]]:
-    if user is None:
-        return None, None, None, "anonymous"
-    method: Literal["jwt", "api_key", "anonymous"] = (
-        "api_key" if user.auth_method == "api_key" else "jwt"
-    )
-    return user.id, user.tenant_id, user.api_key_id, method
-
-
 @router.post("/chat/completions", response_model=None)
 async def create_chat_completion(
     body: ChatCompletionRequest,
@@ -69,7 +52,7 @@ async def create_chat_completion(
     _warn_ignored_extra_params(body)
     start_perf = time.perf_counter()
     event_id = f"evt_{uuid.uuid4().hex}"
-    user_id, tenant_id, api_key_id, auth_method = _caller_fields(_user)
+    user_id, tenant_id, api_key_id, auth_method = caller_fields(_user)
     resolved_model_id = body.model
 
     try:
@@ -79,6 +62,16 @@ async def create_chat_completion(
 
         tool_adapters, tool_hint = prepare_tools(body.tools, body.tool_choice)
         structured_plan = prepare_structured_output(body.response_format)
+
+        requested_desc = manager.registry.get(body.model)
+        if requested_desc is not None and requested_desc.kind != "chat":
+            raise OpenAIError(
+                f"The model '{body.model}' is an embedding model and cannot be used for chat completions.",
+                status_code=400,
+                error_type="invalid_request_error",
+                param="model",
+                code="model_not_chat",
+            )
 
         manager.require_ready_or_load(body.model)
         engine, descriptor, status = await manager.ensure_model(body.model)
@@ -99,7 +92,7 @@ async def create_chat_completion(
             include_usage = bool(body.stream_options and body.stream_options.include_usage)
 
             def _record_stream_telemetry(telemetry: StreamTelemetry) -> None:
-                _enqueue_telemetry(
+                enqueue_telemetry(
                     request,
                     InferenceEventRecord(
                         event_id=event_id,
@@ -180,7 +173,7 @@ async def create_chat_completion(
             else 0
         )
         tps = (usage.completion_tokens / elapsed_sec) if usage.completion_tokens > 0 else 0.0
-        _enqueue_telemetry(
+        enqueue_telemetry(
             request,
             InferenceEventRecord(
                 event_id=event_id,
@@ -205,7 +198,7 @@ async def create_chat_completion(
         )
         return response
     except OpenAIError as exc:
-        _enqueue_telemetry(
+        enqueue_telemetry(
             request,
             InferenceEventRecord(
                 event_id=event_id,
@@ -224,7 +217,7 @@ async def create_chat_completion(
         )
         raise
     except HTTPException as exc:
-        _enqueue_telemetry(
+        enqueue_telemetry(
             request,
             InferenceEventRecord(
                 event_id=event_id,
@@ -243,7 +236,7 @@ async def create_chat_completion(
         )
         raise
     except Exception as exc:
-        _enqueue_telemetry(
+        enqueue_telemetry(
             request,
             InferenceEventRecord(
                 event_id=event_id,

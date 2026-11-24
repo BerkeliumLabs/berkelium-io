@@ -19,6 +19,7 @@ from tqdm import tqdm
 
 from backend.app.config import Settings
 from backend.app.core.errors import OpenAIError
+from backend.app.engine.embedding_manager import EmbeddingEngineManager
 from backend.app.engine.manager import EngineManager
 from backend.app.schemas.models import (
     CuratedModelInfo,
@@ -94,10 +95,12 @@ class ModelManagementService:
         settings: Settings,
         engine_manager: EngineManager,
         runtime_settings: RuntimeSettingsService | None = None,
+        embedding_manager: EmbeddingEngineManager | None = None,
     ) -> None:
         self._settings = settings
         self._engine_manager = engine_manager
         self._runtime_settings = runtime_settings
+        self._embedding_manager = embedding_manager
         self._active_downloads: set[str] = set()
         self._lock = asyncio.Lock()
 
@@ -216,11 +219,22 @@ class ModelManagementService:
         return spec
 
     def list_curated_catalog(self) -> list[CuratedModelInfo]:
-        """Return the curated Gemma 4 catalog enriched with local disk/engine state."""
+        """Return the curated LiteRT-LM catalog enriched with local disk/engine state."""
         downloaded_by_id = {item.id: item for item in self.list_downloaded()}
+        emb_loaded_id = (
+            self._embedding_manager.status.active_model
+            if self._embedding_manager is not None
+            and self._embedding_manager.status.state == "ready"
+            else None
+        )
         catalog: list[CuratedModelInfo] = []
         for spec in CURATED_MODELS:
             disk = downloaded_by_id.get(spec.filename)
+            is_loaded = (
+                (spec.id == emb_loaded_id or Path(spec.filename).stem == emb_loaded_id)
+                if spec.kind == "embedding" and emb_loaded_id is not None
+                else (disk.loaded if disk is not None else False)
+            )
             catalog.append(
                 CuratedModelInfo(
                     id=spec.id,
@@ -229,9 +243,10 @@ class ModelManagementService:
                     filename=spec.filename,
                     parameter_size=spec.parameter_size,
                     description=spec.description,
+                    kind=spec.kind,
                     downloaded=disk is not None,
                     downloading=self.is_downloading(spec.filename),
-                    loaded=disk.loaded if disk is not None else False,
+                    loaded=is_loaded,
                     size_bytes=disk.size_bytes if disk is not None else None,
                     created=disk.created if disk is not None else None,
                 )

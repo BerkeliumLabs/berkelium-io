@@ -32,6 +32,7 @@ def test_health_no_model_state(tmp_path: Path) -> None:
         assert resp.status_code == 200
         assert resp.json()["status"] == "no_model"
         assert resp.json()["models_count"] == 0
+        assert resp.json()["embeddings"]["available"] is False
 
 
 def test_models_list_and_get(client: TestClient) -> None:
@@ -41,11 +42,13 @@ def test_models_list_and_get(client: TestClient) -> None:
     assert payload["object"] == "list"
     assert len(payload["data"]) == 1
     assert payload["data"][0]["id"] == "gemma-4-test"
+    assert payload["data"][0]["kind"] == "chat"
     assert payload["data"][0]["loaded"] is True
 
     one = client.get("/v1/models/gemma-4-test")
     assert one.status_code == 200
     assert one.json()["id"] == "gemma-4-test"
+    assert one.json()["kind"] == "chat"
 
 
 def test_model_not_found_uses_openai_error_envelope(client: TestClient) -> None:

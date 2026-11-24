@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request
 
 from backend.app.core.auth import AuthenticatedUser, get_optional_current_user
 from backend.app.core.errors import OpenAIError
+from backend.app.engine.embedding_manager import EmbeddingEngineManager
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.registry import ModelDescriptor
 from backend.app.schemas.models import (
@@ -17,11 +18,21 @@ from backend.app.schemas.models import (
 router = APIRouter(prefix="/v1", tags=["models"])
 
 
-def _to_model_object(desc: ModelDescriptor, active_id: str | None) -> ModelObject:
+def _to_model_object(
+    desc: ModelDescriptor,
+    active_chat_id: str | None,
+    active_embedding_id: str | None = None,
+) -> ModelObject:
+    is_loaded = (
+        desc.id == active_embedding_id
+        if desc.kind == "embedding"
+        else desc.id == active_chat_id
+    )
     return ModelObject(
         id=desc.id,
         created=desc.created,
-        loaded=(desc.id == active_id),
+        kind=desc.kind,
+        loaded=is_loaded,
         capabilities=ModelCapabilitiesSchema(
             text=desc.capabilities.text,
             vision=desc.capabilities.vision,
@@ -29,8 +40,23 @@ def _to_model_object(desc: ModelDescriptor, active_id: str | None) -> ModelObjec
             video=desc.capabilities.video,
             reasoning=desc.capabilities.reasoning,
             tools=desc.capabilities.tools,
+            embeddings=desc.capabilities.embeddings,
         ),
     )
+
+
+def _active_model_ids(request: Request) -> tuple[str | None, str | None]:
+    manager: EngineManager = request.app.state.engine_manager
+    active_chat_id = manager.status.active_model if manager.status.state == "ready" else None
+    emb_manager: EmbeddingEngineManager | None = getattr(
+        request.app.state, "embedding_manager", None
+    )
+    active_emb_id = (
+        emb_manager.status.active_model
+        if emb_manager is not None and emb_manager.status.state == "ready"
+        else None
+    )
+    return active_chat_id, active_emb_id
 
 
 @router.get("/models", response_model=ModelListResponse)
@@ -40,8 +66,11 @@ async def list_models(
 ) -> ModelListResponse:
     """List all ``.litertlm`` models discovered in ``LITERT_MODELS_DIR``."""
     manager: EngineManager = request.app.state.engine_manager
-    active_id = manager.status.active_model if manager.status.state == "ready" else None
-    items = [_to_model_object(m, active_id) for m in manager.registry.list_models()]
+    active_chat_id, active_emb_id = _active_model_ids(request)
+    items = [
+        _to_model_object(m, active_chat_id, active_emb_id)
+        for m in manager.registry.list_models()
+    ]
     return ModelListResponse(data=items)
 
 
@@ -62,5 +91,5 @@ async def get_model(
             param="model",
             code="model_not_found",
         )
-    active_id = manager.status.active_model if manager.status.state == "ready" else None
-    return _to_model_object(desc, active_id)
+    active_chat_id, active_emb_id = _active_model_ids(request)
+    return _to_model_object(desc, active_chat_id, active_emb_id)

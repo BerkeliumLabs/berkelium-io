@@ -112,8 +112,14 @@ def test_catalog_and_allowlist_rejection(
         cat = tc.get("/api/platform/models/catalog", headers=headers)
         assert cat.status_code == 200
         items = cat.json()["data"]
-        assert len(items) == 2
-        assert {item["id"] for item in items} == {"gemma-4-e2b-it", "gemma-4-e4b-it"}
+        assert len(items) == 3
+        assert {item["id"] for item in items} == {
+            "gemma-4-e2b-it",
+            "gemma-4-e4b-it",
+            "embeddinggemma-2-740m",
+        }
+        emb_item = next(i for i in items if i["id"] == "embeddinggemma-2-740m")
+        assert emb_item["kind"] == "embedding"
 
         unlisted = tc.post(
             "/api/platform/models/download",

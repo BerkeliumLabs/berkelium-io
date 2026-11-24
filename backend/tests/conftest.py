@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.config import Settings
 from backend.app.core.auth import JWKSVerifier
+from backend.app.engine.embedding_manager import EmbeddingEngineManager
 from backend.app.engine.manager import EngineManager
 from backend.app.factory import create_app
 
@@ -153,6 +154,58 @@ class FakeEngine:
         self.closed = True
 
 
+@dataclass(frozen=True)
+class FakeEmbeddingResult:
+    """Minimal stand-in for ``litert_lm.EmbeddingResponse``."""
+
+    embedding: list[float]
+
+
+class FakeEmbeddingEngine:
+    """Configurable stand-in for ``litert_lm.EmbeddingEngine``."""
+
+    def __init__(self, native_dim: int = 8) -> None:
+        self.native_dim = native_dim
+        self.closed = False
+        self.calls: list[tuple[Any, Any]] = []
+        self.error_to_raise: Exception | None = None
+        self.custom_vectors: list[list[float]] | None = None
+
+    def compute_embedding(
+        self, contents: Any, options: Any = None
+    ) -> FakeEmbeddingResult:
+        self.calls.append((contents, options))
+        if self.error_to_raise is not None:
+            raise self.error_to_raise
+        if self.custom_vectors:
+            idx = (len(self.calls) - 1) % len(self.custom_vectors)
+            vec = list(self.custom_vectors[idx])
+        else:
+            # Deterministic non-zero unit-ish vector derived from text content.
+            text = contents if isinstance(contents, str) else str(contents)
+            seed = sum((i + 1) * ord(ch) for i, ch in enumerate(text)) or 1
+            raw = [((seed * (j + 1)) % 97) + 1.0 for j in range(self.native_dim)]
+            norm = sum(x * x for x in raw) ** 0.5
+            vec = [x / norm for x in raw]
+        output_size = getattr(options, "output_size", None)
+        if isinstance(output_size, int) and output_size > 0 and output_size <= len(vec):
+            vec = vec[:output_size]
+            if getattr(options, "normalize", None):
+                norm = sum(x * x for x in vec) ** 0.5
+                if norm > 0:
+                    vec = [x / norm for x in vec]
+        return FakeEmbeddingResult(embedding=vec)
+
+    def close(self) -> None:
+        self.closed = True
+
+    def __enter__(self) -> FakeEmbeddingEngine:
+        return self
+
+    def __exit__(self, *_args: Any) -> None:
+        self.close()
+
+
 @pytest.fixture
 def models_dir(tmp_path: Path) -> Path:
     """Temporary models directory with one dummy ``gemma-4-test.litertlm`` file."""
@@ -194,6 +247,39 @@ def app_with_fake_engine(
     )
     app = create_app(settings=test_settings, engine_manager=manager, start_background_load=True)
     return app, fake_engine
+
+
+@pytest.fixture
+def fake_embedding_engine() -> FakeEmbeddingEngine:
+    """Fresh FakeEmbeddingEngine instance."""
+    return FakeEmbeddingEngine()
+
+
+@pytest.fixture
+def app_with_fake_engines(
+    test_settings: Settings,
+    fake_engine: FakeEngine,
+    fake_embedding_engine: FakeEmbeddingEngine,
+) -> tuple[Any, FakeEngine, FakeEmbeddingEngine]:
+    """Create FastAPI app wired to both FakeEngine and FakeEmbeddingEngine."""
+    (test_settings.litert_models_dir / "embeddinggemma-2-740m.litertlm").write_bytes(
+        b"fake-embedding-litertlm"
+    )
+    manager = EngineManager(
+        test_settings,
+        engine_factory=lambda *_args: fake_engine,
+    )
+    emb_manager = EmbeddingEngineManager(
+        test_settings,
+        engine_factory=lambda *_args: fake_embedding_engine,
+    )
+    app = create_app(
+        settings=test_settings,
+        engine_manager=manager,
+        embedding_manager=emb_manager,
+        start_background_load=True,
+    )
+    return app, fake_engine, fake_embedding_engine
 
 
 @pytest.fixture
