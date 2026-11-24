@@ -1,26 +1,26 @@
-"use client"
+"use client";
 
-import * as React from "react"
+import * as React from "react";
 import {
-  AudioWaveform,
   BookOpen,
   Bot,
-  Command,
+  Building2,
   Frame,
-  GalleryVerticalEnd,
+  KeyRound,
   Map,
   PieChart,
   Settings2,
   SquareTerminal,
   Users,
-} from "lucide-react"
-import Link from "next/link"
-import { hasPermission, PERMISSIONS } from "@/lib/permissions"
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { hasPermission, PERMISSIONS } from "@/lib/permissions";
 
-import { NavMain } from "@/components/nav-main"
-import { NavProjects } from "@/components/nav-projects"
-import { NavUser } from "@/components/nav-user"
-import { TeamSwitcher } from "@/components/team-switcher"
+import { NavMain } from "@/components/nav-main";
+import { NavProjects } from "@/components/nav-projects";
+import { NavUser } from "@/components/nav-user";
+import { TeamSwitcher } from "@/components/team-switcher";
 import {
   Sidebar,
   SidebarContent,
@@ -32,32 +32,14 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
-} from "@/components/ui/sidebar"
+} from "@/components/ui/sidebar";
 
-// This is sample data.
 const data = {
   user: {
     name: "shadcn",
     email: "m@example.com",
     avatar: "/avatars/shadcn.jpg",
   },
-  teams: [
-    {
-      name: "Acme Inc",
-      logo: GalleryVerticalEnd,
-      plan: "Enterprise",
-    },
-    {
-      name: "Acme Corp.",
-      logo: AudioWaveform,
-      plan: "Startup",
-    },
-    {
-      name: "Evil Corp.",
-      logo: Command,
-      plan: "Free",
-    },
-  ],
   navMain: [
     {
       title: "Playground",
@@ -159,10 +141,10 @@ const data = {
     {
       name: "Travel",
       url: "#",
-      icon: Map,
+    icon: Map,
     },
   ],
-}
+};
 
 interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
   user?: {
@@ -174,28 +156,82 @@ interface AppSidebarProps extends React.ComponentProps<typeof Sidebar> {
 }
 
 export function AppSidebar({ user, ...props }: AppSidebarProps) {
-  const canManageUsers = hasPermission(user?.role, PERMISSIONS.USERS_READ)
+  const pathname = usePathname();
+  const canManageUsers = hasPermission(user?.role, PERMISSIONS.USERS_READ);
+  const canManageTenants = hasPermission(user?.role, PERMISSIONS.TENANTS_MANAGE);
+  const canManageApiKeys = hasPermission(
+    user?.role,
+    PERMISSIONS.API_KEYS_MANAGE,
+  );
 
   return (
     <Sidebar collapsible="icon" {...props}>
       <SidebarHeader>
-        <TeamSwitcher teams={data.teams} />
+        <TeamSwitcher />
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={data.navMain} />
-        <NavProjects projects={data.projects} />
-        {canManageUsers ? (
+        {canManageApiKeys ? (
           <SidebarGroup>
-            <SidebarGroupLabel>Administration</SidebarGroupLabel>
+            <SidebarGroupLabel>Platform</SidebarGroupLabel>
             <SidebarMenu>
               <SidebarMenuItem>
-                <SidebarMenuButton asChild tooltip="User Management">
-                  <Link href="/users">
-                    <Users aria-hidden="true" />
-                    <span>Users</span>
+                <SidebarMenuButton
+                  asChild
+                  tooltip="API Keys"
+                  isActive={pathname === "/api-keys"}
+                >
+                  <Link
+                    href="/api-keys"
+                    aria-current={pathname === "/api-keys" ? "page" : undefined}
+                  >
+                    <KeyRound aria-hidden="true" />
+                    <span>API Keys</span>
                   </Link>
                 </SidebarMenuButton>
               </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroup>
+        ) : null}
+        <NavProjects projects={data.projects} />
+        {canManageUsers || canManageTenants ? (
+          <SidebarGroup>
+            <SidebarGroupLabel>Administration</SidebarGroupLabel>
+            <SidebarMenu>
+              {canManageUsers ? (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    asChild
+                    tooltip="User Management"
+                    isActive={pathname === "/users"}
+                  >
+                    <Link
+                      href="/users"
+                      aria-current={pathname === "/users" ? "page" : undefined}
+                    >
+                      <Users aria-hidden="true" />
+                      <span>Users</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ) : null}
+              {canManageTenants ? (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    asChild
+                    tooltip="Tenant Management"
+                    isActive={pathname === "/tenants"}
+                  >
+                    <Link
+                      href="/tenants"
+                      aria-current={pathname === "/tenants" ? "page" : undefined}
+                    >
+                      <Building2 aria-hidden="true" />
+                      <span>Tenants</span>
+                    </Link>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ) : null}
             </SidebarMenu>
           </SidebarGroup>
         ) : null}
@@ -205,5 +241,5 @@ export function AppSidebar({ user, ...props }: AppSidebarProps) {
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>
-  )
+  );
 }

@@ -70,7 +70,9 @@ def test_unsupported_n_gt_1_returns_400(client: TestClient) -> None:
 
 
 @pytest.mark.asyncio
-async def test_official_openai_sdk_non_streaming(app_with_fake_engine) -> None:
+async def test_official_openai_sdk_non_streaming(
+    app_with_fake_engine, make_jwt_token, mock_jwks
+) -> None:
     app, _ = app_with_fake_engine
     await app.state.engine_manager.ensure_model("gemma-4-test")
     transport = httpx.ASGITransport(app=app)
@@ -78,7 +80,9 @@ async def test_official_openai_sdk_non_streaming(app_with_fake_engine) -> None:
         transport=transport, base_url="http://testserver/v1"
     ) as http_client:
         sdk = AsyncOpenAI(
-            api_key="unused", base_url="http://testserver/v1", http_client=http_client
+            api_key=make_jwt_token(),
+            base_url="http://testserver/v1",
+            http_client=http_client,
         )
         completion = await sdk.chat.completions.create(
             model="gemma-4-test",

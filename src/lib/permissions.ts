@@ -9,6 +9,8 @@ export const PERMISSIONS = {
   USERS_DELETE_DEVELOPER: "users:delete:developer",
   USERS_DELETE_ADMIN: "users:delete:admin",
   MODELS_MANAGE: "models:manage",
+  TENANTS_MANAGE: "tenants:manage",
+  API_KEYS_MANAGE: "api_keys:manage",
 } as const;
 
 export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS];
@@ -21,14 +23,21 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     PERMISSIONS.USERS_DELETE_DEVELOPER,
     PERMISSIONS.USERS_DELETE_ADMIN,
     PERMISSIONS.MODELS_MANAGE,
+    PERMISSIONS.TENANTS_MANAGE,
+    PERMISSIONS.API_KEYS_MANAGE,
   ]),
   admin: new Set<Permission>([
     PERMISSIONS.USERS_READ,
     PERMISSIONS.USERS_CREATE_DEVELOPER,
     PERMISSIONS.USERS_DELETE_DEVELOPER,
     PERMISSIONS.MODELS_MANAGE,
+    PERMISSIONS.TENANTS_MANAGE,
+    PERMISSIONS.API_KEYS_MANAGE,
   ]),
-  developer: new Set<Permission>([PERMISSIONS.MODELS_MANAGE]),
+  developer: new Set<Permission>([
+    PERMISSIONS.MODELS_MANAGE,
+    PERMISSIONS.API_KEYS_MANAGE,
+  ]),
 };
 
 export function isValidRole(value: unknown): value is Role {

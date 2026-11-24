@@ -52,11 +52,21 @@ class Settings(BaseSettings):
     log_payloads: bool = False
     log_file: Path | None = None
 
-    # BetterAuth JWT / JWKS
+    # BetterAuth JWT / JWKS & Internal API Key Verification
     better_auth_url: str = "http://localhost:3000"
     better_auth_jwks_url: str | None = None
     better_auth_issuer: str | None = None
     better_auth_audience: str = "berkelium-api"
+    internal_api_secret: str | None = None
+    better_auth_secret: str = "berkelium-dev-secret-change-in-production-min-32-chars"
+    api_key_cache_ttl_seconds: float = Field(default=30.0, ge=0.0)
+
+    @property
+    def resolved_internal_api_secret(self) -> str:
+        """Return the shared secret used for internal Next.js verification calls."""
+        if self.internal_api_secret and self.internal_api_secret.strip():
+            return self.internal_api_secret.strip()
+        return self.better_auth_secret.strip()
 
 
 def get_settings() -> Settings:

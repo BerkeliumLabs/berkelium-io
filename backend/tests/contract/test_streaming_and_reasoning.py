@@ -88,7 +88,9 @@ def test_streaming_mid_stream_error_emits_error_event(app_with_fake_engine) -> N
 
 
 @pytest.mark.asyncio
-async def test_official_openai_sdk_streaming(app_with_fake_engine) -> None:
+async def test_official_openai_sdk_streaming(
+    app_with_fake_engine, make_jwt_token, mock_jwks
+) -> None:
     app, fake = app_with_fake_engine
     fake.reply_text = "HelloSDK"
     await app.state.engine_manager.ensure_model("gemma-4-test")
@@ -97,7 +99,9 @@ async def test_official_openai_sdk_streaming(app_with_fake_engine) -> None:
         transport=transport, base_url="http://testserver/v1"
     ) as http_client:
         sdk = AsyncOpenAI(
-            api_key="unused", base_url="http://testserver/v1", http_client=http_client
+            api_key=make_jwt_token(),
+            base_url="http://testserver/v1",
+            http_client=http_client,
         )
         stream = await sdk.chat.completions.create(
             model="gemma-4-test",

@@ -134,3 +134,96 @@ export function ensureSuperAdminSeeded(): Promise<void> {
   }
   return seedPromise;
 }
+
+
+export const DEFAULT_TENANT_NAME = "Default";
+export const DEFAULT_TENANT_SLUG = "default";
+
+let defaultTenantSeedPromise: Promise<void> | null = null;
+
+/**
+ * Idempotently seed the single `Default` tenant if none exists.
+ * Safe under concurrent calls thanks to the DB partial unique index on `is_default`.
+ */
+export async function seedDefaultTenant(): Promise<void> {
+  const now = new Date();
+  if (isMinimumMode) {
+    const sqliteDb = db as ReturnType<
+      typeof import("drizzle-orm/better-sqlite3").drizzle<typeof sqliteSchema>
+    >;
+    const existing = await sqliteDb
+      .select({ id: sqliteSchema.tenant.id })
+      .from(sqliteSchema.tenant)
+      .where(eq(sqliteSchema.tenant.isDefault, true))
+      .limit(1);
+
+    if (existing.length > 0) {
+      return;
+    }
+
+    try {
+      await sqliteDb.insert(sqliteSchema.tenant).values({
+        id: crypto.randomUUID(),
+        name: DEFAULT_TENANT_NAME,
+        slug: DEFAULT_TENANT_SLUG,
+        isDefault: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (err) {
+      const stillMissing = await sqliteDb
+        .select({ id: sqliteSchema.tenant.id })
+        .from(sqliteSchema.tenant)
+        .where(eq(sqliteSchema.tenant.isDefault, true))
+        .limit(1);
+      if (stillMissing.length === 0) {
+        throw err;
+      }
+    }
+    return;
+  }
+
+  const pgDb = db as ReturnType<
+    typeof import("drizzle-orm/node-postgres").drizzle<typeof pgSchema>
+  >;
+  const existing = await pgDb
+    .select({ id: pgSchema.tenant.id })
+    .from(pgSchema.tenant)
+    .where(eq(pgSchema.tenant.isDefault, true))
+    .limit(1);
+
+  if (existing.length > 0) {
+    return;
+  }
+
+  try {
+    await pgDb.insert(pgSchema.tenant).values({
+      id: crypto.randomUUID(),
+      name: DEFAULT_TENANT_NAME,
+      slug: DEFAULT_TENANT_SLUG,
+      isDefault: true,
+      createdAt: now,
+      updatedAt: now,
+    });
+  } catch (err) {
+    const stillMissing = await pgDb
+      .select({ id: pgSchema.tenant.id })
+      .from(pgSchema.tenant)
+      .where(eq(pgSchema.tenant.isDefault, true))
+      .limit(1);
+    if (stillMissing.length === 0) {
+      throw err;
+    }
+  }
+}
+
+export function ensureDefaultTenantSeeded(): Promise<void> {
+  if (!defaultTenantSeedPromise) {
+    defaultTenantSeedPromise = seedDefaultTenant().catch((err) => {
+      defaultTenantSeedPromise = null;
+      console.error("[berkelium.seed] Failed to seed default tenant:", err);
+      throw err;
+    });
+  }
+  return defaultTenantSeedPromise;
+}

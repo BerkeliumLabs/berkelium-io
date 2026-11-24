@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
+from backend.app.core.auth import AuthenticatedUser, get_optional_current_user
 from backend.app.core.errors import OpenAIError
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.registry import ModelDescriptor
@@ -33,7 +34,10 @@ def _to_model_object(desc: ModelDescriptor, active_id: str | None) -> ModelObjec
 
 
 @router.get("/models", response_model=ModelListResponse)
-async def list_models(request: Request) -> ModelListResponse:
+async def list_models(
+    request: Request,
+    _user: AuthenticatedUser | None = Depends(get_optional_current_user),  # noqa: B008
+) -> ModelListResponse:
     """List all ``.litertlm`` models discovered in ``LITERT_MODELS_DIR``."""
     manager: EngineManager = request.app.state.engine_manager
     active_id = manager.status.active_model if manager.status.state == "ready" else None
@@ -42,7 +46,11 @@ async def list_models(request: Request) -> ModelListResponse:
 
 
 @router.get("/models/{model_id}", response_model=ModelObject)
-async def get_model(model_id: str, request: Request) -> ModelObject:
+async def get_model(
+    model_id: str,
+    request: Request,
+    _user: AuthenticatedUser | None = Depends(get_optional_current_user),  # noqa: B008
+) -> ModelObject:
     """Retrieve metadata for a single local ``.litertlm`` model."""
     manager: EngineManager = request.app.state.engine_manager
     desc = manager.registry.get(model_id)

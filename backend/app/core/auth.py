@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import time
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
+import httpx
 import jwt
 from fastapi import Depends, HTTPException, Request, status
 from jwt import PyJWKClient
@@ -17,16 +20,19 @@ from backend.app.core.permissions import Permission, has_permission
 logger = logging.getLogger("berkelium.auth")
 
 _ALLOWED_ALGORITHMS = ["EdDSA", "RS256", "ES256"]
+_API_KEY_PREFIX = "bk_live_"
 
 
 @dataclass(frozen=True)
 class AuthenticatedUser:
-    """Verified BetterAuth user extracted from a JWT."""
+    """Verified BetterAuth user or tenant API key principal."""
 
     id: str
     email: str
     name: str
     role: str
+    tenant_id: str | None = None
+    auth_method: str = "jwt"
 
 
 class JWKSVerifier:
@@ -108,11 +114,90 @@ def _extract_bearer_token(request: Request) -> str:
     return token.strip()
 
 
+class ApiKeyVerifier:
+    """Verifies tenant-scoped API keys against the Next.js internal endpoint."""
+
+    def __init__(self, settings: Settings) -> None:
+        base = settings.better_auth_url.rstrip("/")
+        self.verify_url = f"{base}/api/internal/api-keys/verify"
+        self.internal_secret = settings.resolved_internal_api_secret
+        self.cache_ttl_seconds = settings.api_key_cache_ttl_seconds
+        self._cache: dict[str, tuple[float, AuthenticatedUser]] = {}
+
+    async def verify(self, token: str) -> AuthenticatedUser:
+        """Validate ``token`` via Next.js internal verification with short-lived TTL cache."""
+        cache_key = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        now = time.monotonic()
+        if self.cache_ttl_seconds > 0:
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                expires_at, principal = cached
+                if now < expires_at:
+                    return principal
+                self._cache.pop(cache_key, None)
+
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.post(
+                    self.verify_url,
+                    headers={"X-Internal-Secret": self.internal_secret},
+                    json={"token": token},
+                )
+        except httpx.HTTPError as exc:
+            logger.error("Failed to verify API key via %s: %s", self.verify_url, exc)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Unable to verify API key credentials.",
+                headers={"WWW-Authenticate": "Bearer"},
+            ) from exc
+
+        if response.status_code != status.HTTP_200_OK:
+            logger.info("Rejected API key verification (status=%s)", response.status_code)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid, expired, or revoked API key.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        data = response.json()
+        tenant_id = str(data.get("tenantId") or "")
+        key_id = str(data.get("keyId") or "")
+        created_by = str(data.get("createdByUserId") or "")
+        if not tenant_id or not key_id:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid API key verification response.",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        principal = AuthenticatedUser(
+            id=created_by or f"apikey:{key_id}",
+            email="",
+            name=f"api-key:{key_id}",
+            role="developer",
+            tenant_id=tenant_id,
+            auth_method="api_key",
+        )
+        if self.cache_ttl_seconds > 0:
+            self._cache[cache_key] = (now + self.cache_ttl_seconds, principal)
+        return principal
+
+
 async def get_current_user(request: Request) -> AuthenticatedUser:
-    """FastAPI dependency returning the authenticated user from Bearer JWT."""
+    """FastAPI dependency returning the authenticated user from Bearer JWT or API key."""
     token = _extract_bearer_token(request)
+    if token.startswith(_API_KEY_PREFIX):
+        api_verifier: ApiKeyVerifier = request.app.state.api_key_verifier
+        return await api_verifier.verify(token)
     verifier: JWKSVerifier = request.app.state.jwks_verifier
     return verifier.verify(token)
+
+
+async def get_optional_current_user(request: Request) -> AuthenticatedUser | None:
+    """Verify Bearer JWT or API key when Authorization header is provided."""
+    if not request.headers.get("Authorization"):
+        return None
+    return await get_current_user(request)
 
 
 def require_permission(

@@ -6,9 +6,10 @@ import asyncio
 import logging
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 
+from backend.app.core.auth import AuthenticatedUser, get_optional_current_user
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
 from backend.app.schemas.chat import ChatCompletionRequest, ChatCompletionResponse
@@ -37,7 +38,9 @@ def _warn_ignored_extra_params(body: ChatCompletionRequest) -> None:
 
 @router.post("/chat/completions", response_model=None)
 async def create_chat_completion(
-    body: ChatCompletionRequest, request: Request
+    body: ChatCompletionRequest,
+    request: Request,
+    _user: AuthenticatedUser | None = Depends(get_optional_current_user),  # noqa: B008
 ) -> ChatCompletionResponse | StreamingResponse:
     """Create a chat completion (streaming or non-streaming) on LiteRT-LM."""
     _warn_ignored_extra_params(body)
