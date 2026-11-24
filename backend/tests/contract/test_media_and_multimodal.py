@@ -62,6 +62,7 @@ def test_multimodal_image_audio_video_and_no_temp_leaks(tmp_path: Path, fake_eng
         litert_models_dir=mdir,
         litert_cache_dir=tmp_path / "cache",
         litert_backend="cpu",
+        require_api_auth=False,
     )
     manager = EngineManager(cfg, engine_factory=lambda *_args: fake_engine)
     app = create_app(settings=cfg, engine_manager=manager, start_background_load=True)
@@ -120,6 +121,7 @@ def test_oversized_media_returns_413(tmp_path: Path, fake_engine) -> None:
         litert_cache_dir=tmp_path / "cache",
         litert_backend="cpu",
         max_media_bytes=32,
+        require_api_auth=False,
     )
     manager = EngineManager(cfg, engine_factory=lambda *_args: fake_engine)
     app = create_app(settings=cfg, engine_manager=manager, start_background_load=True)

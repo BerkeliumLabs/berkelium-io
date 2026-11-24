@@ -23,11 +23,14 @@ class Settings(BaseSettings):
 
     app_name: str = "berkelium-litert-lm"
     app_version: str = "0.1.0"
+    app_env: Literal["development", "production"] = "development"
 
     # Server
     host: str = "0.0.0.0"
     port: int = Field(default=8742, ge=1, le=65535)
     reload: bool = False
+    require_api_auth: bool = True
+    cors_allow_origins: list[str] = Field(default_factory=list)
 
     # Models & Engine
     litert_models_dir: Path = _REPO_ROOT / "backend" / "static" / "models"

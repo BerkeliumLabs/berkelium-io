@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { db, isMinimumMode, pgSchema, sqliteSchema } from "@/db";
+import { assertSafeProductionSecrets } from "@/lib/security-checks";
 
 export const DEFAULT_SUPER_ADMIN_EMAIL = "admin@berkelium.local";
 export const DEFAULT_SUPER_ADMIN_PASSWORD = "ChangeMe123!";
@@ -14,6 +15,7 @@ let seedPromise: Promise<void> | null = null;
  * Safe under concurrent calls thanks to the DB partial unique index on `role = 'superadmin'`.
  */
 export async function seedSuperAdmin(): Promise<void> {
+  assertSafeProductionSecrets();
   const email = (
     process.env.SUPER_ADMIN_EMAIL?.trim() || DEFAULT_SUPER_ADMIN_EMAIL
   ).toLowerCase();

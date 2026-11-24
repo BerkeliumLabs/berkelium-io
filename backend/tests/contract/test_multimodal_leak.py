@@ -32,6 +32,7 @@ def test_100_sequential_multimodal_requests_leave_no_temp_files(
         litert_models_dir=mdir,
         litert_cache_dir=tmp_path / "cache",
         litert_backend="cpu",
+        require_api_auth=False,
     )
     manager = EngineManager(cfg, engine_factory=lambda *_args: fake_engine)
     app = create_app(settings=cfg, engine_manager=manager, start_background_load=True)

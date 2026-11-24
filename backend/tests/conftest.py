@@ -227,6 +227,7 @@ def test_settings(tmp_path: Path, models_dir: Path) -> Settings:
         litert_mtp="off",
         analytics_db_path=tmp_path / "analytics.duckdb",
         log_level="INFO",
+        require_api_auth=False,
     )
 
 

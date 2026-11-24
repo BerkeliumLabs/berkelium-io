@@ -26,6 +26,7 @@ RUN mkdir -p /app/backend/static/models /app/backend/static/cache /app/backend/l
 
 ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
+    APP_ENV=production \
     HOST=0.0.0.0 \
     PORT=8742 \
     LITERT_MODELS_DIR=/app/backend/static/models \

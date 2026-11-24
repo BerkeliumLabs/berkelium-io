@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.api.analytics import router as analytics_router
 from backend.app.api.chat import router as chat_router
@@ -23,6 +24,7 @@ from backend.app.config import Settings, get_settings
 from backend.app.core.auth import ApiKeyVerifier, JWKSVerifier
 from backend.app.core.errors import register_exception_handlers
 from backend.app.core.logging import configure_logging, log_startup_banner, request_id_var
+from backend.app.core.security_checks import run_security_checks
 from backend.app.engine.embedding_manager import EmbeddingEngineManager
 from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
@@ -54,6 +56,7 @@ def create_app(
     """Build and configure the FastAPI application."""
     cfg = settings or get_settings()
     configure_logging(cfg)
+    run_security_checks(cfg)
     manager = engine_manager or EngineManager(cfg)
     emb_manager = embedding_manager or EmbeddingEngineManager(cfg)
     runner = EngineRunner(
@@ -111,6 +114,15 @@ def create_app(
             return response
         finally:
             request_id_var.reset(token)
+
+    if cfg.cors_allow_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=cfg.cors_allow_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        )
 
     register_exception_handlers(app)
     app.include_router(health_router)

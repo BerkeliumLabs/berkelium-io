@@ -1,7 +1,7 @@
 [project]
 name = "berkelium"
 version = "0.1.0"
-description = "Add your description here"
+description = "OpenAI-compatible LiteRT-LM inference gateway and agent platform for Gemma 4 on edge devices."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

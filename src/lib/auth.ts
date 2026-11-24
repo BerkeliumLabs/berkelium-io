@@ -3,6 +3,9 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { jwt } from "better-auth/plugins";
 import { db, dbProvider, schema } from "@/db";
+import { assertSafeProductionSecrets } from "@/lib/security-checks";
+
+assertSafeProductionSecrets();
 
 const baseUrl = process.env.BETTER_AUTH_URL || "http://localhost:3000";
 

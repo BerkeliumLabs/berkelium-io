@@ -197,7 +197,11 @@ async def get_current_user(request: Request) -> AuthenticatedUser:
 
 
 async def get_optional_current_user(request: Request) -> AuthenticatedUser | None:
-    """Verify Bearer JWT or API key when Authorization header is provided."""
+    """Enforce authentication when ``require_api_auth`` is enabled, else verify only if provided."""
+    settings: Settings | None = getattr(request.app.state, "settings", None)
+    require_auth = True if settings is None else settings.require_api_auth
+    if require_auth:
+        return await get_current_user(request)
     if not request.headers.get("Authorization"):
         return None
     return await get_current_user(request)

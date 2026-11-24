@@ -29,6 +29,7 @@ def _make_analytics_client(
         analytics_db_path=tmp_path / "analytics.duckdb",
         analytics_retention_days=90,
         better_auth_secret="test-secret-000000000000000000000000",
+        require_api_auth=False,
     )
     manager = EngineManager(cfg, engine_factory=lambda *_args: fake_engine)  # type: ignore[arg-type, return-value]
     app = create_app(cfg, engine_manager=manager, start_background_load=True)

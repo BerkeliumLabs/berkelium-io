@@ -18,7 +18,7 @@ def _make_client(tmp_path: Path) -> tuple[TestClient, Path]:
     models_dir = tmp_path / "models"
     cache_dir = tmp_path / "cache"
     models_dir.mkdir(parents=True, exist_ok=True)
-    cfg = Settings(litert_models_dir=models_dir, litert_cache_dir=cache_dir)
+    cfg = Settings(litert_models_dir=models_dir, litert_cache_dir=cache_dir, require_api_auth=False)
     app = create_app(settings=cfg, start_background_load=False)
     return TestClient(app), models_dir
 
