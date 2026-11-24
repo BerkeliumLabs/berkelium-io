@@ -62,7 +62,10 @@ async def test_stream_download_single_file_emits_progress_and_completed(
 
     monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", fake_hf_hub_download)
 
-    req = DownloadRequest(repo_id="google/gemma-4", filename="gemma.litertlm")
+    req = DownloadRequest(
+        repo_id="litert-community/gemma-4-E2B-it-litert-lm",
+        filename="gemma-4-E2B-it.litertlm",
+    )
     lines = [line async for line in service.stream_download(_DummyRequest(), req)]  # type: ignore[arg-type]
     events = _parse_sse_events(lines)
 
@@ -75,33 +78,17 @@ async def test_stream_download_single_file_emits_progress_and_completed(
     assert progress_events[-1]["percent"] == 100.0
     assert events[-1]["event"] == "completed"
     assert events[-1]["status"] == "completed"
-    assert (service.models_dir / "gemma.litertlm").is_file()
+    assert (service.models_dir / "gemma-4-E2B-it.litertlm").is_file()
 
 
-async def test_stream_download_snapshot_creates_repo_subdir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_validate_curated_request_rejects_unlisted_model(tmp_path: Path) -> None:
     service = _make_service(tmp_path)
-
-    def fake_snapshot_download(**kwargs: Any) -> str:
-        tqdm_cls = kwargs["tqdm_class"]
-        bar = tqdm_cls(total=50, desc="config.json")
-        bar.update(50)
-        bar.close()
-        local_dir = Path(kwargs["local_dir"])
-        local_dir.mkdir(parents=True, exist_ok=True)
-        (local_dir / "config.json").write_text("{}", encoding="utf-8")
-        return str(local_dir)
-
-    monkeypatch.setattr("backend.app.services.model_download.snapshot_download", fake_snapshot_download)
-
-    req = DownloadRequest(repo_id="google/gemma-4")
-    lines = [line async for line in service.stream_download(_DummyRequest(), req)]  # type: ignore[arg-type]
-    events = _parse_sse_events(lines)
-
-    assert events[0]["event"] == "started"
-    assert events[-1]["event"] == "completed"
-    assert (service.models_dir / "google--gemma-4" / "config.json").is_file()
+    with pytest.raises(OpenAIError) as exc_info:
+        service.validate_curated_request(
+            DownloadRequest(repo_id="google/other-model", filename="other.litertlm")
+        )
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == "model_not_allowed"
 
 
 async def test_stream_download_redacts_token_on_error(
@@ -115,7 +102,11 @@ async def test_stream_download_redacts_token_on_error(
 
     monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", fake_hf_hub_download)
 
-    req = DownloadRequest(repo_id="google/private-model", filename="m.litertlm", token=secret)  # type: ignore[arg-type]
+    req = DownloadRequest(
+        repo_id="litert-community/gemma-4-E2B-it-litert-lm",
+        filename="gemma-4-E2B-it.litertlm",
+        token=secret,  # type: ignore[arg-type]
+    )
     lines = [line async for line in service.stream_download(_DummyRequest(), req)]  # type: ignore[arg-type]
     events = _parse_sse_events(lines)
 
@@ -142,7 +133,10 @@ async def test_stream_download_rejects_duplicate_active_download(
     loop = asyncio.get_running_loop()
     monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", slow_download)
 
-    req = DownloadRequest(repo_id="google/gemma-4", filename="gemma.litertlm")
+    req = DownloadRequest(
+        repo_id="litert-community/gemma-4-E2B-it-litert-lm",
+        filename="gemma-4-E2B-it.litertlm",
+    )
 
     async def consume_first() -> list[str]:
         return [line async for line in service.stream_download(_DummyRequest(), req)]  # type: ignore[arg-type]

@@ -21,11 +21,14 @@ from backend.app.config import Settings
 from backend.app.core.errors import OpenAIError
 from backend.app.engine.manager import EngineManager
 from backend.app.schemas.models import (
+    CuratedModelInfo,
     DeleteModelResponse,
     DownloadedModelInfo,
     DownloadProgressEvent,
     DownloadRequest,
 )
+from backend.app.services.model_catalog import CURATED_MODELS, CuratedModelSpec, find_curated_model
+from backend.app.services.runtime_settings import RuntimeSettingsService
 
 logger = logging.getLogger("berkelium.services.model_download")
 
@@ -86,9 +89,15 @@ def _make_tqdm_class(
 class ModelManagementService:
     """Downloads, lists, and deletes local models under ``Settings.litert_models_dir``."""
 
-    def __init__(self, settings: Settings, engine_manager: EngineManager) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        engine_manager: EngineManager,
+        runtime_settings: RuntimeSettingsService | None = None,
+    ) -> None:
         self._settings = settings
         self._engine_manager = engine_manager
+        self._runtime_settings = runtime_settings
         self._active_downloads: set[str] = set()
         self._lock = asyncio.Lock()
 
@@ -108,16 +117,21 @@ class ModelManagementService:
         return frozenset(self._active_downloads)
 
     def resolve_token(self, explicit_token: str | None) -> str | None:
-        """Return the explicit token or fall back to ``HF_TOKEN`` from environment."""
+        """Return explicit token, persisted global HF_TOKEN, or env ``HF_TOKEN``."""
         if explicit_token:
             return explicit_token
+        if self._runtime_settings is not None:
+            stored = self._runtime_settings.get_hf_token()
+            if stored:
+                return stored
         env_token = os.environ.get("HF_TOKEN")
         return env_token.strip() if env_token and env_token.strip() else None
 
     def redact_token(self, text: str, token: str | None = None) -> str:
         """Scrub any HuggingFace access token from log or error strings."""
         redacted = text
-        for candidate in (token, os.environ.get("HF_TOKEN")):
+        stored = self._runtime_settings.get_hf_token() if self._runtime_settings else None
+        for candidate in (token, stored, os.environ.get("HF_TOKEN")):
             if candidate:
                 redacted = redacted.replace(candidate, "***")
         return redacted
@@ -188,6 +202,42 @@ class ModelManagementService:
             return Path(payload.filename).name
         return payload.repo_id.replace("/", "--")
 
+    def validate_curated_request(self, payload: DownloadRequest) -> CuratedModelSpec:
+        """Ensure ``payload`` matches one of the curated Gemma 4 E2B/E4B LiteRT-LM models."""
+        spec = find_curated_model(payload.repo_id, payload.filename)
+        if spec is None:
+            raise OpenAIError(
+                "Only curated Gemma 4 E2B and E4B LiteRT-LM models are allowed.",
+                status_code=400,
+                error_type="invalid_request_error",
+                param="repo_id",
+                code="model_not_allowed",
+            )
+        return spec
+
+    def list_curated_catalog(self) -> list[CuratedModelInfo]:
+        """Return the curated Gemma 4 catalog enriched with local disk/engine state."""
+        downloaded_by_id = {item.id: item for item in self.list_downloaded()}
+        catalog: list[CuratedModelInfo] = []
+        for spec in CURATED_MODELS:
+            disk = downloaded_by_id.get(spec.filename)
+            catalog.append(
+                CuratedModelInfo(
+                    id=spec.id,
+                    name=spec.name,
+                    repo_id=spec.repo_id,
+                    filename=spec.filename,
+                    parameter_size=spec.parameter_size,
+                    description=spec.description,
+                    downloaded=disk is not None,
+                    downloading=self.is_downloading(spec.filename),
+                    loaded=disk.loaded if disk is not None else False,
+                    size_bytes=disk.size_bytes if disk is not None else None,
+                    created=disk.created if disk is not None else None,
+                )
+            )
+        return catalog
+
     async def acquire_download_slot(self, target_key: str) -> None:
         """Reserve an active download slot or raise 409 Conflict if already downloading."""
         async with self._lock:
@@ -214,6 +264,7 @@ class ModelManagementService:
         slot_acquired: bool = False,
     ) -> AsyncIterator[str]:
         """Download a model from HuggingFace Hub and yield SSE progress frames."""
+        self.validate_curated_request(payload)
         target_key = self.resolve_target_key(payload)
         if not slot_acquired:
             await self.acquire_download_slot(target_key)

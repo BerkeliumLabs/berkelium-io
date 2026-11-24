@@ -20,7 +20,29 @@ import {
 } from "@/components/ui/sidebar";
 import { NavActions } from "@/components/nav-actions";
 import { AppSidebar } from "@/components/app-sidebar";
+import { NoModelBanner } from "@/components/no-model-banner";
 import { TenantProvider } from "@/components/tenant-provider";
+import { getFastApiBaseUrl } from "@/lib/analytics-proxy";
+
+async function hasNoDownloadedModels(): Promise<boolean> {
+  try {
+    const res = await fetch(`${getFastApiBaseUrl()}/health`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      models_count?: unknown;
+      status?: unknown;
+    };
+    if (typeof data.models_count === "number") {
+      return data.models_count === 0;
+    }
+    return data.status === "no_model";
+  } catch {
+    return false;
+  }
+}
 
 export default async function DashboardLayout({
   children,
@@ -42,9 +64,10 @@ export default async function DashboardLayout({
     avatar: session.user.image ?? undefined,
   };
 
-  const [accessibleTenants, cookieStore] = await Promise.all([
+  const [accessibleTenants, cookieStore, noModelsDownloaded] = await Promise.all([
     listAccessibleTenantsForUser(session.user.id, sessionUser.role),
     cookies(),
+    hasNoDownloadedModels(),
   ]);
 
   const initialTenants: TenantSummary[] = accessibleTenants.map((tenant) => ({
@@ -60,6 +83,10 @@ export default async function DashboardLayout({
   const canManageTenants = hasPermission(
     sessionUser.role,
     PERMISSIONS.TENANTS_MANAGE,
+  );
+  const canManageModels = hasPermission(
+    sessionUser.role,
+    PERMISSIONS.MODELS_MANAGE,
   );
 
   return (
@@ -94,6 +121,9 @@ export default async function DashboardLayout({
               <NavActions />
             </div>
           </header>
+          {noModelsDownloaded ? (
+            <NoModelBanner canManageModels={canManageModels} />
+          ) : null}
           {children}
         </SidebarInset>
       </SidebarProvider>

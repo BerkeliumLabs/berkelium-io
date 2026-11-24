@@ -65,6 +65,11 @@ class Settings(BaseSettings):
     analytics_db_path: Path = Path(__file__).resolve().parents[2] / "data" / "analytics.duckdb"
     analytics_retention_days: int = Field(default=90, ge=1)
 
+    # Global Runtime Settings (HF_TOKEN)
+    runtime_settings_path: Path = (
+        Path(__file__).resolve().parents[2] / "data" / "runtime_settings.json"
+    )
+
     @property
     def resolved_internal_api_secret(self) -> str:
         """Return the shared secret used for internal Next.js verification calls."""

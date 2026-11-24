@@ -17,6 +17,7 @@ from backend.app.api.chat import router as chat_router
 from backend.app.api.health import router as health_router
 from backend.app.api.models import router as models_router
 from backend.app.api.platform_models import router as platform_models_router
+from backend.app.api.platform_settings import router as platform_settings_router
 from backend.app.config import Settings, get_settings
 from backend.app.core.auth import ApiKeyVerifier, JWKSVerifier
 from backend.app.core.errors import register_exception_handlers
@@ -25,6 +26,7 @@ from backend.app.engine.manager import EngineManager
 from backend.app.engine.runner import EngineRunner
 from backend.app.services.analytics_store import AnalyticsStore
 from backend.app.services.model_download import ModelManagementService
+from backend.app.services.runtime_settings import RuntimeSettingsService
 
 logger = logging.getLogger("berkelium.app")
 
@@ -76,11 +78,15 @@ def create_app(
         version=cfg.app_version,
         lifespan=lifespan,
     )
+    runtime_settings = RuntimeSettingsService(cfg.runtime_settings_path)
     app.state.settings = cfg
     app.state.engine_manager = manager
     app.state.engine_runner = runner
     app.state.analytics_store = analytics_store
-    app.state.model_service = ModelManagementService(cfg, manager)
+    app.state.runtime_settings = runtime_settings
+    app.state.model_service = ModelManagementService(
+        cfg, manager, runtime_settings=runtime_settings
+    )
     app.state.jwks_verifier = JWKSVerifier(cfg)
     app.state.api_key_verifier = ApiKeyVerifier(cfg)
 
@@ -101,6 +107,7 @@ def create_app(
     app.include_router(health_router)
     app.include_router(models_router)
     app.include_router(platform_models_router)
+    app.include_router(platform_settings_router)
     app.include_router(chat_router)
     app.include_router(analytics_router)
     return app

@@ -122,3 +122,40 @@ class DeleteModelResponse(BaseModel):
     id: str
     deleted: bool = True
     object: Literal["model.deleted"] = "model.deleted"
+
+
+class CuratedModelInfo(BaseModel):
+    """Curated Gemma 4 LiteRT-LM catalog entry enriched with local download state."""
+
+    id: str
+    name: str
+    repo_id: str
+    filename: str
+    parameter_size: str
+    description: str
+    downloaded: bool = False
+    downloading: bool = False
+    loaded: bool = False
+    size_bytes: int | None = None
+    created: int | None = None
+
+
+class CuratedCatalogResponse(BaseModel):
+    """Response payload for ``GET /api/platform/models/catalog``."""
+
+    object: Literal["list"] = "list"
+    models_dir: str
+    data: list[CuratedModelInfo]
+
+
+class RuntimeSettingsResponse(BaseModel):
+    """Response payload for ``GET/PUT/DELETE /api/platform/settings``."""
+
+    hf_token_configured: bool
+    hf_token_hint: str | None = None
+
+
+class RuntimeSettingsUpdateRequest(BaseModel):
+    """Request payload for ``PUT /api/platform/settings``."""
+
+    hf_token: str | None = None

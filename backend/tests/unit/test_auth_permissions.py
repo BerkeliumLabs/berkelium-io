@@ -20,10 +20,11 @@ def test_role_permissions_hierarchy() -> None:
 
     assert has_permission(Role.ADMIN.value, Permission.USERS_CREATE_DEVELOPER)
     assert has_permission(Role.ADMIN.value, Permission.USERS_DELETE_DEVELOPER)
+    assert has_permission(Role.ADMIN.value, Permission.MODELS_MANAGE)
     assert not has_permission(Role.ADMIN.value, Permission.USERS_CREATE_ADMIN)
     assert not has_permission(Role.ADMIN.value, Permission.USERS_DELETE_ADMIN)
 
-    assert has_permission(Role.DEVELOPER.value, Permission.MODELS_MANAGE)
+    assert not has_permission(Role.DEVELOPER.value, Permission.MODELS_MANAGE)
     assert not has_permission(Role.DEVELOPER.value, Permission.USERS_READ)
     assert get_permissions_for_role("unknown-role") == frozenset()
 

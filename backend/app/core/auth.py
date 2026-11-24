@@ -264,3 +264,49 @@ async def get_analytics_principal(request: Request) -> AnalyticsPrincipal:
         return AnalyticsPrincipal(user_id=user.id, role=user.role, allowed_tenant_ids=None)
     allowed = [user.tenant_id] if user.tenant_id else []
     return AnalyticsPrincipal(user_id=user.id, role=user.role, allowed_tenant_ids=allowed)
+
+
+async def require_platform_admin(request: Request) -> AuthenticatedUser:
+    """Authenticate a platform admin via internal BFF secret or Bearer JWT."""
+    internal_secret = request.headers.get("X-Internal-Secret")
+    if internal_secret is not None:
+        expected = request.app.state.settings.resolved_internal_api_secret
+        if not hmac.compare_digest(internal_secret, expected):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid internal authentication secret.",
+            )
+        user_id = (request.headers.get("X-Platform-User-Id") or "").strip()
+        role = (request.headers.get("X-Platform-User-Role") or "").strip()
+        if not user_id or not role:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Missing platform user identity.",
+            )
+        if not has_permission(role, Permission.MODELS_MANAGE):
+            logger.warning("Platform admin denied: user=%s role=%s", user_id, role)
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Missing required permission: {Permission.MODELS_MANAGE.value}",
+            )
+        return AuthenticatedUser(
+            id=user_id,
+            email="",
+            name=user_id,
+            role=role,
+            auth_method="internal_bff",
+        )
+
+    user = await get_current_user(request)
+    if not has_permission(user.role, Permission.MODELS_MANAGE):
+        logger.warning(
+            "Permission denied: user=%s role=%s required=%s",
+            user.id,
+            user.role,
+            Permission.MODELS_MANAGE.value,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Missing required permission: {Permission.MODELS_MANAGE.value}",
+        )
+    return user

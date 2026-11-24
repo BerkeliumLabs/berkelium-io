@@ -35,7 +35,6 @@ const ROLE_PERMISSIONS: Record<Role, ReadonlySet<Permission>> = {
     PERMISSIONS.API_KEYS_MANAGE,
   ]),
   developer: new Set<Permission>([
-    PERMISSIONS.MODELS_MANAGE,
     PERMISSIONS.API_KEYS_MANAGE,
   ]),
 };

@@ -43,13 +43,19 @@ def test_platform_model_routes_require_auth_and_permission(
         assert tc.post("/api/platform/models/download", json={"repo_id": "google/demo"}).status_code == 401
         assert tc.delete("/api/platform/models/demo.litertlm").status_code == 401
 
-        # Unknown role lacking models:manage -> 403
-        bad_role_token = make_jwt_token(role="guest")
-        resp = tc.get(
-            "/api/platform/models/downloaded",
-            headers={"Authorization": f"Bearer {bad_role_token}"},
-        )
-        assert resp.status_code == 403
+        # Developer and unknown roles lacking models:manage -> 403
+        for denied_role in ("guest", "developer"):
+            bad_role_token = make_jwt_token(role=denied_role)
+            resp = tc.get(
+                "/api/platform/models/downloaded",
+                headers={"Authorization": f"Bearer {bad_role_token}"},
+            )
+            assert resp.status_code == 403
+            cat_resp = tc.get(
+                "/api/platform/models/catalog",
+                headers={"Authorization": f"Bearer {bad_role_token}"},
+            )
+            assert cat_resp.status_code == 403
 
         # Public /health and decoupled /v1/models remain accessible without platform auth
         assert tc.get("/health").status_code == 200
@@ -74,12 +80,15 @@ def test_download_endpoint_streams_sse_progress(
 
     monkeypatch.setattr("backend.app.services.model_download.hf_hub_download", fake_hf_hub_download)
     tc, models_dir = _make_client(tmp_path)
-    token = make_jwt_token(role="developer")
+    token = make_jwt_token(role="admin")
 
     with tc:
         resp = tc.post(
             "/api/platform/models/download",
-            json={"repo_id": "google/demo", "filename": "demo.litertlm"},
+            json={
+                "repo_id": "litert-community/gemma-4-E2B-it-litert-lm",
+                "filename": "gemma-4-E2B-it.litertlm",
+            },
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
@@ -88,7 +97,31 @@ def test_download_endpoint_streams_sse_progress(
         assert events[0]["event"] == "started"
         assert any(e["event"] == "progress" and e["percent"] == 40.0 for e in events)
         assert events[-1]["event"] == "completed"
-        assert (models_dir / "demo.litertlm").is_file()
+        assert (models_dir / "gemma-4-E2B-it.litertlm").is_file()
+
+
+def test_catalog_and_allowlist_rejection(
+    tmp_path: Path,
+    mock_jwks: None,
+    make_jwt_token: Callable[..., str],
+) -> None:
+    tc, _ = _make_client(tmp_path)
+    token = make_jwt_token(role="admin")
+    headers = {"Authorization": f"Bearer {token}"}
+    with tc:
+        cat = tc.get("/api/platform/models/catalog", headers=headers)
+        assert cat.status_code == 200
+        items = cat.json()["data"]
+        assert len(items) == 2
+        assert {item["id"] for item in items} == {"gemma-4-e2b-it", "gemma-4-e4b-it"}
+
+        unlisted = tc.post(
+            "/api/platform/models/download",
+            json={"repo_id": "google/demo", "filename": "demo.litertlm"},
+            headers=headers,
+        )
+        assert unlisted.status_code == 400
+        assert unlisted.json()["error"]["code"] == "model_not_allowed"
 
 
 def test_download_endpoint_rejects_invalid_repo_and_traversal(

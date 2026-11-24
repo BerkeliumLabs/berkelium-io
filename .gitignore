@@ -63,3 +63,6 @@ backend/logs/
 *.db
 *.db-wal
 *.db-shm
+
+# Runtime secrets/settings
+backend/data/runtime_settings.json

@@ -43,7 +43,7 @@ ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
             Permission.MODELS_MANAGE,
         }
     ),
-    Role.DEVELOPER: frozenset({Permission.MODELS_MANAGE}),
+    Role.DEVELOPER: frozenset(),
 }
 
 

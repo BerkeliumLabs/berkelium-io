@@ -19,6 +19,7 @@ def test_health_ready_and_request_id_echo(client: TestClient) -> None:
     assert body["status"] == "ready"
     assert body["active_model"] == "gemma-4-test"
     assert body["backend"] == "cpu"
+    assert body["models_count"] >= 1
 
 
 def test_health_no_model_state(tmp_path: Path) -> None:
@@ -30,6 +31,7 @@ def test_health_no_model_state(tmp_path: Path) -> None:
         resp = tc.get("/health")
         assert resp.status_code == 200
         assert resp.json()["status"] == "no_model"
+        assert resp.json()["models_count"] == 0
 
 
 def test_models_list_and_get(client: TestClient) -> None:

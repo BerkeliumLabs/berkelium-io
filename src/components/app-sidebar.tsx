@@ -170,6 +170,7 @@ export function AppSidebar({ user, ...props }: AppSidebarProps) {
   const pathname = usePathname();
   const canManageUsers = hasPermission(user?.role, PERMISSIONS.USERS_READ);
   const canManageTenants = hasPermission(user?.role, PERMISSIONS.TENANTS_MANAGE);
+  const canManageModels = hasPermission(user?.role, PERMISSIONS.MODELS_MANAGE);
   const canManageApiKeys = hasPermission(
     user?.role,
     PERMISSIONS.API_KEYS_MANAGE,
@@ -283,10 +284,48 @@ export function AppSidebar({ user, ...props }: AppSidebarProps) {
           </SidebarGroup>
         ) : null}
         <NavProjects projects={data.projects} />
-        {canManageUsers || canManageTenants ? (
+        {canManageUsers || canManageTenants || canManageModels ? (
           <SidebarGroup>
             <SidebarGroupLabel>Administration</SidebarGroupLabel>
             <SidebarMenu>
+              {canManageModels ? (
+                <>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      tooltip="Model Downloads"
+                      isActive={pathname === "/models"}
+                    >
+                      <Link
+                        href="/models"
+                        aria-current={
+                          pathname === "/models" ? "page" : undefined
+                        }
+                      >
+                        <Bot aria-hidden="true" />
+                        <span>Models</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      tooltip="Global Settings"
+                      isActive={pathname === "/settings"}
+                    >
+                      <Link
+                        href="/settings"
+                        aria-current={
+                          pathname === "/settings" ? "page" : undefined
+                        }
+                      >
+                        <Settings2 aria-hidden="true" />
+                        <span>Settings</span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </>
+              ) : null}
               {canManageUsers ? (
                 <SidebarMenuItem>
                   <SidebarMenuButton
