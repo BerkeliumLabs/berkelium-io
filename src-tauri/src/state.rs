@@ -72,6 +72,9 @@ pub struct AppState {
     pub duckdb_connection: Option<Mutex<Connection>>,
     pub logs: Mutex<VecDeque<LogEntry>>,
     pub active_config: Mutex<ActiveConfig>,
+    pub started_config_hash: Mutex<Option<u64>>,
+    pub system_specs: Mutex<Option<crate::sysinfo_probe::SystemSpecs>>,
+    pub session_hf_token: Mutex<Option<String>>,
     pub install_lock: tokio::sync::Mutex<()>,
     pub resolved_tools: Mutex<HashMap<String, PathBuf>>,
 }
@@ -90,6 +93,9 @@ impl Default for AppState {
                 backend: "cpu".to_string(),
                 ..ActiveConfig::default()
             }),
+            started_config_hash: Mutex::new(None),
+            system_specs: Mutex::new(None),
+            session_hf_token: Mutex::new(None),
             install_lock: tokio::sync::Mutex::new(()),
             resolved_tools: Mutex::new(HashMap::new()),
         }

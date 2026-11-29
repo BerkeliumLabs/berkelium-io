@@ -9,6 +9,7 @@ import { EnvironmentBootstrapper } from "@/components/env-bootstrapper"
 import { PagePlaceholder } from "@/components/page-placeholder"
 import { SectionCards } from "@/components/section-cards"
 import { SiteHeader } from "@/components/site-header"
+import { SettingsPage } from "@/pages/settings"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
@@ -115,6 +116,8 @@ function App() {
                       </div>
                       <DataTable data={dashboardData} />
                     </div>
+                  ) : pathname === "/settings" ? (
+                    <SettingsPage />
                   ) : (
                     <PagePlaceholder
                       title={page.title}

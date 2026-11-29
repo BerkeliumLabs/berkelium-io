@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::paths::AppPaths;
 use crate::process::hidden_tokio_command;
+use crate::secrets::{get_hf_token, redact_secret};
+use crate::settings::startup_hash_from_active;
 use crate::state::{AppState, EngineLifecycleState, EngineOrigin, EngineStatus, LogEntry};
 
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -33,10 +36,27 @@ pub async fn probe_engine_health(port: u16) -> bool {
     matches!(client.get(&url).send().await, Ok(resp) if resp.status().is_success())
 }
 
+pub fn build_serve_args(port: u16, config_path: Option<&str>) -> Vec<String> {
+    let mut args = vec!["serve".to_string()];
+    if let Some(path) = config_path {
+        args.push("--config".to_string());
+        args.push(path.to_string());
+    }
+    args.extend([
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--verbose".to_string(),
+    ]);
+    args
+}
+
 fn spawn_log_pump(
     app: AppHandle,
     stream_name: &'static str,
     reader: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+    secret_to_redact: Option<String>,
 ) {
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
@@ -46,12 +66,13 @@ fn spawn_log_pump(
             } else {
                 "info"
             };
+            let redacted = redact_secret(&line, secret_to_redact.as_deref());
             let state = app.state::<AppState>();
             state.push_log(LogEntry {
                 timestamp: chrono::Utc::now(),
                 stream: stream_name.to_string(),
                 level: level.to_string(),
-                line,
+                line: redacted,
             });
         }
     });
@@ -153,16 +174,18 @@ pub async fn ensure_engine_running(
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "litert-lm".to_string());
 
-    let port_str = port.to_string();
+    let config_path = AppPaths::resolve()
+        .map(|p| p.litert_config_managed)
+        .filter(|p| p.exists())
+        .map(|p| p.to_string_lossy().into_owned());
+    let serve_args = build_serve_args(port, config_path.as_deref());
+    let hf_token = get_hf_token(&state);
+
     let mut cmd = hidden_tokio_command(&litert_bin);
-    cmd.args([
-        "serve",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        &port_str,
-        "--verbose",
-    ]);
+    cmd.args(&serve_args);
+    if let Some(ref token) = hf_token {
+        cmd.env("HF_TOKEN", token);
+    }
     cmd.kill_on_drop(true);
 
     let mut child = match cmd.spawn() {
@@ -180,10 +203,10 @@ pub async fn ensure_engine_running(
     };
 
     if let Some(stdout) = child.stdout.take() {
-        spawn_log_pump(app.clone(), "stdout", stdout);
+        spawn_log_pump(app.clone(), "stdout", stdout, hf_token.clone());
     }
     if let Some(stderr) = child.stderr.take() {
-        spawn_log_pump(app, "stderr", stderr);
+        spawn_log_pump(app.clone(), "stderr", stderr, hf_token);
     }
 
     {
@@ -197,6 +220,18 @@ pub async fn ensure_engine_running(
     let deadline = tokio::time::Instant::now() + ENGINE_READY_TIMEOUT;
     loop {
         if probe_engine_health(port).await {
+            let started_hash = {
+                let active = state
+                    .active_config
+                    .lock()
+                    .expect("active config lock poisoned");
+                startup_hash_from_active(&active)
+            };
+            *state
+                .started_config_hash
+                .lock()
+                .expect("started config hash lock poisoned") = Some(started_hash);
+
             let status = EngineStatus {
                 state: EngineLifecycleState::Running,
                 origin: EngineOrigin::Managed,
@@ -265,6 +300,19 @@ pub fn get_engine_status(state: State<'_, AppState>) -> EngineStatus {
     state.get_engine_status()
 }
 
+#[tauri::command]
+pub async fn restart_managed_engine(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineStatus, String> {
+    shutdown_managed_engine(&state);
+    *state
+        .started_config_hash
+        .lock()
+        .expect("started config hash lock poisoned") = None;
+    ensure_engine_running(app, state).await
+}
+
 /// Terminates only the `litert-lm serve` child process spawned by Berkelium IO.
 /// Externally attached instances are never touched because `engine_child` is `None`.
 pub fn shutdown_managed_engine(state: &AppState) {
@@ -328,5 +376,26 @@ mod tests {
         let status = state.get_engine_status();
         assert_eq!(status.state, EngineLifecycleState::AttachedExternal);
         assert_eq!(status.origin, EngineOrigin::External);
+    }
+
+    #[test]
+    fn build_serve_args_includes_config_when_provided() {
+        let with_cfg = build_serve_args(19379, Some("C:\\data\\config.json"));
+        assert_eq!(
+            with_cfg,
+            vec![
+                "serve",
+                "--config",
+                "C:\\data\\config.json",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "19379",
+                "--verbose",
+            ]
+        );
+
+        let without_cfg = build_serve_args(19379, None);
+        assert!(!without_cfg.contains(&"--config".to_string()));
     }
 }

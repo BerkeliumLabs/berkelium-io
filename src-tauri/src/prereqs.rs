@@ -11,6 +11,7 @@ use crate::state::AppState;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_TAIL_LIMIT: usize = 40;
+pub const MIN_LITERT_VERSION: (u64, u64, u64) = (0, 20, 0);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrerequisiteStatus {
@@ -60,6 +61,25 @@ pub fn parse_python_version(version: &str) -> Option<(u64, u64)> {
     let major = parts.next()?.parse().ok()?;
     let minor = parts.next()?.parse().ok()?;
     Some((major, minor))
+}
+
+pub fn parse_litert_version(version: &str) -> Option<(u64, u64, u64)> {
+    let start = version.find(|character: char| character.is_ascii_digit())?;
+    let token = version[start..].split_whitespace().next()?;
+    let mut parts = token.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch_raw = parts.next().unwrap_or("0");
+    let patch_digits: String = patch_raw
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit())
+        .collect();
+    let patch = if patch_digits.is_empty() {
+        0
+    } else {
+        patch_digits.parse().ok()?
+    };
+    Some((major, minor, patch))
 }
 
 pub fn compute_missing_tier(uv_ok: bool, python_ok: bool, litert_ok: bool) -> Option<u8> {
@@ -279,7 +299,10 @@ pub async fn check_prerequisites_with_runner(
 
     let python_ok = python_version.is_some();
     let litert_version = litert_res.map(|(_, v)| v);
-    let litert_ok = litert_version.is_some();
+    let litert_ok = litert_version
+        .as_deref()
+        .and_then(parse_litert_version)
+        .is_some_and(|v| v >= MIN_LITERT_VERSION);
 
     let missing_tier = compute_missing_tier(uv_ok, python_ok, litert_ok);
 
@@ -474,7 +497,7 @@ pub async fn bootstrap_prerequisites_with_runner(
             runner,
             3,
             &uv_program,
-            &["tool", "install", "--python", "3.10", "litert-lm"],
+            &["tool", "install", "--upgrade", "--python", "3.10", "litert-lm"],
             emit,
         )
         .await
@@ -605,6 +628,31 @@ mod tests {
         assert!(parse_python_version("Python 3.12.1").is_some_and(|v| v >= (3, 10)));
         assert!(parse_python_version("Python 3.9.19").is_some_and(|v| v < (3, 10)));
         assert_eq!(parse_python_version("not a version"), None);
+    }
+
+    #[test]
+    fn litert_version_must_be_at_least_0_20_0() {
+        assert_eq!(parse_litert_version("litert-lm, version 0.20.0"), Some((0, 20, 0)));
+        assert_eq!(parse_litert_version("litert-lm, version 0.14.0"), Some((0, 14, 0)));
+        assert!(parse_litert_version("litert-lm, version 0.20.0").is_some_and(|v| v >= MIN_LITERT_VERSION));
+        assert!(parse_litert_version("litert-lm, version 0.14.0").is_some_and(|v| v < MIN_LITERT_VERSION));
+        assert_eq!(parse_litert_version("unknown"), None);
+    }
+
+    #[tokio::test]
+    async fn check_prerequisites_rejects_old_litert_version() {
+        let runner = MockRunner::new(vec![
+            ("uv", Ok(ok_output("uv 0.5.0"))),
+            ("python", Ok(ok_output("Python 3.11.9"))),
+            ("litert-lm", Ok(ok_output("litert-lm, version 0.14.0"))),
+        ]);
+
+        let status = check_prerequisites_with_runner(&runner, None).await;
+        assert!(status.uv_ok);
+        assert!(status.python_ok);
+        assert!(!status.litert_ok);
+        assert_eq!(status.missing_tier, Some(3));
+        assert!(!status.all_satisfied);
     }
 
     #[test]

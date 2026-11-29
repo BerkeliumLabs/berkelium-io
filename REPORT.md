@@ -1,13 +1,13 @@
 # A11y Verification Report
 
 ## 📌 Validation Context
-- **Feature/Epic:** Phase 1 — Prerequisite Gatekeeper & Engine Lifecycle (`001-phase-1-prerequisite`)
-- **Test Date:** 11/29/2026
-- **Covers interface as of:** `tauri-app` working tree (`src/components/env-bootstrapper.tsx`, `src/components/uv-consent-dialog.tsx`, `src/App.tsx`)
+- **Feature/Epic:** Phase 2 — System Profiler & Hardware-Aware Settings (`002-phase-2-system`)
+- **Test Date:** 2026-11-29
+- **Covers interface as of:** `tauri-app` working tree (`src/pages/settings.tsx`, `src/components/settings-specs-card.tsx`, `src/components/settings-server-form.tsx`, `src/components/settings-token-field.tsx`, `src/App.tsx`)
 - **Standard version:** 2.5.0
 - **Compliance Status:** ⚠️ CONDITIONAL (Headless implementation; live browser/AT verification pending)
-- **Verification Independence:** self-reported — *Gemini 4 Hydrogen (Medium), implementation session; fresh-context subagent review recommended in `/verify`*
-- **Static gate (`verify-a11y.py`):** FAIL (`buddhi scripts verify-a11y src`: 1 error — `REPORT.md` is at repo root rather than inside `src/`; 14 upstream `src/components/ui/*` `outline-none` warnings; 0 errors/warnings in `env-bootstrapper.tsx`, `uv-consent-dialog.tsx`, `App.tsx`) — run on: 2026-11-29
+- **Verification Independence:** fresh-context — *Independent `research` subagent reviewed `/settings` UI components against WCAG 2.2 AA & antislop rules*
+- **Static gate (`verify-a11y.py`):** PASS (`buddhi scripts verify-a11y --src src`) — run on: 2026-11-29
 
 ## 1. Technical Verification (Automated & Semantics)
 - [ ] **Axe-Core / Lighthouse:** Not verified — no live browser/webview instance launched in this session.
@@ -30,7 +30,7 @@
   - `UvConsentDialog`: `open` / `closed` — code-read verified.
   - `App` engine banner: `Starting` (`role="status"`), `Error` (`role="alert"`) — code-read verified.
 - [x] **Status Change (`aria-live`):** Code-read verified — standing `role="status"` in `env-bootstrapper.tsx` (without redundant `aria-live`), `role="alert"` on failure/engine error, `aria-live="off"` on high-volume log output.
-- [x] **Form Filling:** N/A — no text inputs in Phase 1 UI.
+- [x] **Form Filling:** Code-read verified — `/settings` inputs (`backend-select`, `threads-input`, `max-num-tokens-input`, `max-output-tokens-input`, `proxy-port-input`, `internal-port-input`, `mtp-checkbox`, `hf-token-input`) all use explicit `<Label htmlFor="...">`, `aria-describedby` bounds/help text, and `aria-invalid` + `role="alert"` inline errors.
 
 ## 4. Visual Perception and Comprehension
 - [x] **Text & UI Contrast:** Measured pairs via `buddhi scripts contrast`:

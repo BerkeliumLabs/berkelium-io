@@ -6,6 +6,7 @@ pub struct AppPaths {
     pub settings: PathBuf,
     pub analytics_database: PathBuf,
     pub litert_config: PathBuf,
+    pub litert_config_managed: PathBuf,
 }
 
 impl AppPaths {
@@ -15,12 +16,14 @@ impl AppPaths {
         let litert_config = dirs::home_dir()?
             .join(".litert-lm")
             .join("config.json");
+        let litert_config_managed = app_dir.join("config.json");
 
         Some(Self {
             app_dir: app_dir.clone(),
             settings: app_dir.join("settings.json"),
             analytics_database: app_dir.join("analytics.duckdb"),
             litert_config,
+            litert_config_managed,
         })
     }
 
@@ -43,5 +46,10 @@ mod tests {
             return;
         };
         assert_eq!(paths.settings.parent(), paths.analytics_database.parent());
+        assert_eq!(paths.settings.parent(), paths.litert_config_managed.parent());
+        assert_eq!(
+            paths.litert_config_managed.file_name().and_then(|n| n.to_str()),
+            Some("config.json")
+        );
     }
 }

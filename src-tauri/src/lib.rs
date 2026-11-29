@@ -5,6 +5,8 @@ mod paths;
 mod prereqs;
 mod process;
 mod proxy;
+mod secrets;
+mod settings;
 mod state;
 mod sysinfo_probe;
 
@@ -27,6 +29,14 @@ pub fn run() {
             prereqs::bootstrap_prerequisites,
             litert::ensure_engine_running,
             litert::get_engine_status,
+            litert::restart_managed_engine,
+            sysinfo_probe::get_system_specs,
+            sysinfo_probe::get_config_limits,
+            settings::get_settings,
+            settings::save_settings,
+            secrets::get_hf_token_status,
+            secrets::set_hf_token,
+            secrets::clear_hf_token,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
