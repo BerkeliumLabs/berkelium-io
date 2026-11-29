@@ -55,6 +55,18 @@ export interface SaveSettingsResult {
   restart_required: boolean
 }
 
+export type ExternalKillOutcome =
+  | { outcome: "killed"; pid: number; old_port: number }
+  | { outcome: "not_running" }
+  | { outcome: "failed"; reason: string }
+
+export interface ApplyPortChangesResult {
+  settings: AppSettings
+  proxy_status: { state: string; port: number; error: string | null }
+  engine_status: { state: string; origin: string; port: number; error: string | null }
+  external_kill: ExternalKillOutcome | null
+}
+
 export interface TokenStatus {
   configured: boolean
   session_only: boolean
@@ -78,6 +90,9 @@ export function useSettings() {
   const [restartRequired, setRestartRequired] = useState(false)
   const [restarting, setRestarting] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [engineOrigin, setEngineOrigin] = useState<string>("none")
+  const [externalKillNotice, setExternalKillNotice] =
+    useState<ExternalKillOutcome | null>(null)
 
   const loadAll = useCallback(async (refresh = false) => {
     setLoadingSpecs(true)
@@ -86,10 +101,13 @@ export function useSettings() {
       const nextSpecs = await invoke<SystemSpecs>("get_system_specs", {
         refresh,
       })
-      const [nextLimits, loaded, tok] = await Promise.all([
+      const [nextLimits, loaded, tok, eng] = await Promise.all([
         invoke<ConfigLimits>("get_config_limits"),
         invoke<LoadSettingsResult>("get_settings"),
         invoke<TokenStatus>("get_hf_token_status"),
+        invoke<{ origin: string }>("get_engine_status").catch(() => ({
+          origin: "none",
+        })),
       ])
       setSpecs(nextSpecs)
       setLimits(nextLimits)
@@ -97,6 +115,7 @@ export function useSettings() {
       setClampedNotices(loaded.clamped)
       setCorruptRecovered(loaded.corrupt_recovered)
       setTokenStatus(tok)
+      setEngineOrigin(eng.origin)
       if (refresh) {
         setStatusMessage("Hardware specifications refreshed.")
       }
@@ -144,6 +163,47 @@ export function useSettings() {
     },
     []
   )
+
+  const checkPortAvailable = useCallback(
+    async (field: "proxy_port" | "internal_serve_port", port: number) => {
+      try {
+        return await invoke<boolean>("check_port_available", { field, port })
+      } catch {
+        return true
+      }
+    },
+    []
+  )
+
+  const applyPortChanges = useCallback(async (next: AppSettings) => {
+    setSaving(true)
+    setSaveError(null)
+    setExternalKillNotice(null)
+    try {
+      const res = await invoke<ApplyPortChangesResult>("apply_port_changes", {
+        settings: next,
+      })
+      setSettings(res.settings)
+      setClampedNotices([])
+      setCorruptRecovered(false)
+      setEngineOrigin(res.engine_status.origin)
+      setExternalKillNotice(res.external_kill)
+      setRestartRequired(false)
+      setStatusMessage("Port configuration saved and applied.")
+      return res
+    } catch (err) {
+      const msg =
+        typeof err === "string"
+          ? err
+          : err instanceof Error
+            ? err.message
+            : "Failed to apply port changes."
+      setSaveError(msg)
+      throw new Error(msg)
+    } finally {
+      setSaving(false)
+    }
+  }, [])
 
   const restartEngine = useCallback(async () => {
     setRestarting(true)
@@ -203,8 +263,12 @@ export function useSettings() {
     restartRequired,
     restarting,
     statusMessage,
+    engineOrigin,
+    externalKillNotice,
     refreshSpecs: () => void loadAll(true),
     saveSettings,
+    applyPortChanges,
+    checkPortAvailable,
     restartEngine,
     saveToken,
     clearToken,

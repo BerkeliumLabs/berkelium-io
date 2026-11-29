@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { invoke } from "@tauri-apps/api/core"
 import {
   bootstrapPrerequisites,
   checkPrerequisites,
@@ -119,10 +120,20 @@ export function usePrerequisites() {
   }, [])
 
   const startEngine = useCallback(async () => {
+    let configuredPort = 19379
+    try {
+      const loaded = await invoke<{ settings: { internal_serve_port: number } }>(
+        "get_settings"
+      )
+      configuredPort = loaded.settings.internal_serve_port
+    } catch {
+      // Keep default if settings cannot be read yet
+    }
+
     setEngineStatus((prev) => ({
       state: "Starting",
       origin: "none",
-      port: prev?.port ?? 19379,
+      port: prev?.port ?? configuredPort,
       error: null,
     }))
     try {
@@ -132,7 +143,7 @@ export function usePrerequisites() {
       setEngineStatus({
         state: "Error",
         origin: "none",
-        port: 19379,
+        port: configuredPort,
         error: err instanceof Error ? err.message : String(err),
       })
     }

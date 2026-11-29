@@ -313,6 +313,149 @@ pub async fn restart_managed_engine(
     ensure_engine_running(app, state).await
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum ExternalKillOutcome {
+    Killed { pid: u32, old_port: u16 },
+    NotRunning,
+    Failed { reason: String },
+}
+
+pub fn parse_netstat_listening_pid(output: &str, port: u16) -> Option<u32> {
+    let target_v4 = format!("127.0.0.1:{port}");
+    let target_any_v4 = format!("0.0.0.0:{port}");
+    let target_v6 = format!("[::1]:{port}");
+    let target_any_v6 = format!("[::]:{port}");
+
+    for line in output.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 5 || !cols[0].eq_ignore_ascii_case("TCP") {
+            continue;
+        }
+        let local_addr = cols[1];
+        let state = cols[3];
+        if !state.eq_ignore_ascii_case("LISTENING") {
+            continue;
+        }
+        if local_addr == target_v4
+            || local_addr == target_any_v4
+            || local_addr == target_v6
+            || local_addr == target_any_v6
+        {
+            if let Ok(pid) = cols[4].parse::<u32>() {
+                return Some(pid);
+            }
+        }
+    }
+    None
+}
+
+pub fn is_litert_process(name: &str, cmdline: &[String]) -> bool {
+    let lower_name = name.to_ascii_lowercase();
+    if lower_name.contains("litert-lm") || lower_name.contains("litert_lm") {
+        return true;
+    }
+    let is_runner = lower_name.contains("python") || lower_name == "uv" || lower_name == "uv.exe";
+    if is_runner {
+        return cmdline.iter().any(|arg| {
+            let a = arg.to_ascii_lowercase();
+            a.contains("litert-lm") || a.contains("litert_lm")
+        });
+    }
+    false
+}
+
+async fn find_listening_pid(port: u16) -> Option<u32> {
+    #[cfg(target_os = "windows")]
+    {
+        let out = hidden_tokio_command("netstat")
+            .args(["-ano", "-p", "TCP"])
+            .output()
+            .await
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        parse_netstat_listening_pid(&stdout, port)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let out = hidden_tokio_command("lsof")
+            .args(["-ti", &format!("tcp:{port}"), "-sTCP:LISTEN"])
+            .output()
+            .await
+            .ok()?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        stdout
+            .lines()
+            .next()
+            .and_then(|l| l.trim().parse::<u32>().ok())
+    }
+}
+
+pub fn terminate_external_engine_with<F, K>(
+    old_port: u16,
+    find_pid: F,
+    inspect_and_kill: K,
+) -> ExternalKillOutcome
+where
+    F: FnOnce(u16) -> Option<u32>,
+    K: FnOnce(u32) -> Result<(), String>,
+{
+    let Some(pid) = find_pid(old_port) else {
+        return ExternalKillOutcome::NotRunning;
+    };
+    match inspect_and_kill(pid) {
+        Ok(()) => ExternalKillOutcome::Killed { pid, old_port },
+        Err(reason) => ExternalKillOutcome::Failed { reason },
+    }
+}
+
+/// Identifies and terminates an externally attached `litert-lm` process listening on `old_port`.
+/// Never kills unrecognized processes.
+pub async fn terminate_external_engine(old_port: u16) -> ExternalKillOutcome {
+    let pid = find_listening_pid(old_port).await;
+    let outcome = terminate_external_engine_with(
+        old_port,
+        |_| pid,
+        |pid| {
+            let mut sys = sysinfo::System::new();
+            let sys_pid = sysinfo::Pid::from_u32(pid);
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[sys_pid]), true);
+            let Some(proc_info) = sys.process(sys_pid) else {
+                return Err(format!("unrecognized process (PID {pid} not found)"));
+            };
+            let name = proc_info.name().to_string_lossy().into_owned();
+            let cmd: Vec<String> = proc_info
+                .cmd()
+                .iter()
+                .map(|s| s.to_string_lossy().into_owned())
+                .collect();
+            if !is_litert_process(&name, &cmd) {
+                return Err(format!(
+                    "unrecognized process `{name}` (PID {pid}) on port {old_port}; left running"
+                ));
+            }
+            if !proc_info.kill() {
+                return Err(format!(
+                    "failed to stop external litert-lm process (PID {pid}) due to permissions"
+                ));
+            }
+            Ok(())
+        },
+    );
+
+    if matches!(outcome, ExternalKillOutcome::Killed { .. }) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        while tokio::time::Instant::now() < deadline {
+            if std::net::TcpListener::bind(("127.0.0.1", old_port)).is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    outcome
+}
+
 /// Terminates only the `litert-lm serve` child process spawned by Berkelium IO.
 /// Externally attached instances are never touched because `engine_child` is `None`.
 pub fn shutdown_managed_engine(state: &AppState) {
@@ -397,5 +540,55 @@ mod tests {
 
         let without_cfg = build_serve_args(19379, None);
         assert!(!without_cfg.contains(&"--config".to_string()));
+    }
+
+    #[test]
+    fn parses_netstat_pid_and_validates_litert_identity() {
+        let sample = "\
+  Proto  Local Address          Foreign Address        State           PID
+  TCP    127.0.0.1:19379        0.0.0.0:0              LISTENING       4242
+  TCP    127.0.0.1:19379        127.0.0.1:55110        ESTABLISHED     4242
+  TCP    127.0.0.1:193790       0.0.0.0:0              LISTENING       9999
+";
+        assert_eq!(parse_netstat_listening_pid(sample, 19379), Some(4242));
+        assert_eq!(parse_netstat_listening_pid(sample, 19380), None);
+
+        assert!(is_litert_process("litert-lm.exe", &[]));
+        assert!(is_litert_process(
+            "python.exe",
+            &["python.exe".into(), "-m".into(), "litert_lm.serve".into()]
+        ));
+        assert!(!is_litert_process("nginx.exe", &[]));
+        assert!(!is_litert_process(
+            "python.exe",
+            &["python.exe".into(), "-m".into(), "http.server".into()]
+        ));
+    }
+
+    #[test]
+    fn terminate_external_engine_with_handles_all_outcomes() {
+        let killed = terminate_external_engine_with(19379, |_| Some(4242), |_| Ok(()));
+        assert_eq!(
+            killed,
+            ExternalKillOutcome::Killed {
+                pid: 4242,
+                old_port: 19379
+            }
+        );
+
+        let not_running = terminate_external_engine_with(19379, |_| None, |_| Ok(()));
+        assert_eq!(not_running, ExternalKillOutcome::NotRunning);
+
+        let unrecognized = terminate_external_engine_with(
+            19379,
+            |_| Some(777),
+            |_| Err("unrecognized process".to_string()),
+        );
+        assert_eq!(
+            unrecognized,
+            ExternalKillOutcome::Failed {
+                reason: "unrecognized process".to_string()
+            }
+        );
     }
 }

@@ -4,11 +4,15 @@ use std::io::Write;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
+use crate::litert::ExternalKillOutcome;
 use crate::paths::AppPaths;
 use crate::process::TokioCommandRunner;
-use crate::state::{ActiveConfig, AppState, DEFAULT_INTERNAL_SERVE_PORT, EngineOrigin};
+use crate::state::{
+    ActiveConfig, AppState, DEFAULT_INTERNAL_SERVE_PORT, EngineOrigin, EngineStatus,
+    ProxyLifecycleState, ProxyStatus,
+};
 use crate::sysinfo_probe::{ConfigLimits, compute_config_limits, get_system_specs_with_runner};
 
 pub const DEFAULT_PROXY_PORT: u16 = 9379;
@@ -419,6 +423,67 @@ pub async fn get_settings(state: State<'_, AppState>) -> Result<LoadSettingsResu
     Ok(result)
 }
 
+pub fn is_port_bindable(port: u16) -> bool {
+    port >= 1024 && std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn is_port_owned_by_app(state: &AppState, field: &str, port: u16) -> bool {
+    match field {
+        "proxy_port" => {
+            let status = state.proxy.status();
+            status.state == ProxyLifecycleState::Running && status.port == port
+        }
+        "internal_serve_port" => {
+            let status = state.get_engine_status();
+            status.origin != EngineOrigin::None && status.port == port
+        }
+        _ => false,
+    }
+}
+
+fn ensure_ports_available(state: &AppState, settings: &AppSettings) -> Result<(), String> {
+    if !is_port_owned_by_app(state, "proxy_port", settings.proxy_port)
+        && !is_port_bindable(settings.proxy_port)
+    {
+        return Err(format!(
+            "proxy_port: Port {} is already in use.",
+            settings.proxy_port
+        ));
+    }
+    if !is_port_owned_by_app(state, "internal_serve_port", settings.internal_serve_port)
+        && !is_port_bindable(settings.internal_serve_port)
+    {
+        return Err(format!(
+            "internal_serve_port: Port {} is already in use.",
+            settings.internal_serve_port
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ApplyPortChangesResult {
+    pub settings: AppSettings,
+    pub proxy_status: ProxyStatus,
+    pub engine_status: EngineStatus,
+    pub external_kill: Option<ExternalKillOutcome>,
+}
+
+#[tauri::command]
+pub fn check_port_available(
+    state: State<'_, AppState>,
+    field: String,
+    port: u16,
+) -> Result<bool, String> {
+    if port < 1024 {
+        return Ok(false);
+    }
+    if is_port_owned_by_app(&state, &field, port) {
+        return Ok(true);
+    }
+    Ok(is_port_bindable(port))
+}
+
 #[tauri::command]
 pub async fn save_settings(
     state: State<'_, AppState>,
@@ -427,6 +492,7 @@ pub async fn save_settings(
     let paths = AppPaths::resolve().ok_or("Unable to resolve application data directory.")?;
     let limits = resolve_limits(&state).await;
     settings.hf_token_configured = crate::secrets::has_hf_token(&state);
+    ensure_ports_available(&state, &settings)?;
 
     save_settings_to_paths(&paths.settings, &paths.litert_config_managed, &settings, &limits)?;
     sync_active_config(&state, &settings);
@@ -442,6 +508,72 @@ pub async fn save_settings(
     Ok(SaveSettingsResult {
         settings,
         restart_required,
+    })
+}
+
+#[tauri::command]
+pub async fn apply_port_changes(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut settings: AppSettings,
+) -> Result<ApplyPortChangesResult, String> {
+    let paths = AppPaths::resolve().ok_or("Unable to resolve application data directory.")?;
+    let limits = resolve_limits(&state).await;
+    settings.hf_token_configured = crate::secrets::has_hf_token(&state);
+    ensure_ports_available(&state, &settings)?;
+
+    let (old_proxy_port, old_internal_port) = {
+        let cfg = state
+            .active_config
+            .lock()
+            .expect("active config lock poisoned");
+        (cfg.proxy_port, cfg.internal_serve_port)
+    };
+
+    save_settings_to_paths(&paths.settings, &paths.litert_config_managed, &settings, &limits)?;
+
+    if settings.proxy_port != old_proxy_port
+        || state.proxy.status().state != ProxyLifecycleState::Running
+    {
+        let analytics = state
+            .analytics
+            .lock()
+            .expect("analytics lock poisoned")
+            .clone();
+        if let Err(err) = state
+            .proxy
+            .start(settings.proxy_port, analytics, Some(app.clone()))
+        {
+            return Err(format!("proxy_port: {err}"));
+        }
+    }
+
+    sync_active_config(&state, &settings);
+
+    let mut external_kill: Option<ExternalKillOutcome> = None;
+    if settings.internal_serve_port != old_internal_port {
+        state.proxy.set_upstream_port(settings.internal_serve_port);
+        let engine = state.get_engine_status();
+        match engine.origin {
+            EngineOrigin::Managed => {
+                crate::litert::restart_managed_engine(app, state.clone()).await?;
+            }
+            EngineOrigin::External => {
+                let outcome = crate::litert::terminate_external_engine(old_internal_port).await;
+                external_kill = Some(outcome);
+                crate::litert::ensure_engine_running(app, state.clone()).await?;
+            }
+            EngineOrigin::None => {
+                crate::litert::ensure_engine_running(app, state.clone()).await?;
+            }
+        }
+    }
+
+    Ok(ApplyPortChangesResult {
+        settings,
+        proxy_status: state.proxy.status(),
+        engine_status: state.get_engine_status(),
+        external_kill,
     })
 }
 
@@ -525,5 +657,38 @@ mod tests {
         let recovered = load_settings_from_paths(&settings_path, &limits).unwrap();
         assert!(recovered.corrupt_recovered);
         assert!(dir.path().join("settings.json.bak").exists());
+    }
+
+    #[tokio::test]
+    async fn occupied_port_is_rejected_and_owned_port_is_exempt() {
+        let occupant = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let occupied_port = occupant.local_addr().unwrap().port();
+        assert!(!is_port_bindable(occupied_port));
+        assert!(!is_port_bindable(80));
+
+        let state = AppState::default();
+        let limits = sample_limits();
+        let mut s = AppSettings::defaults_for(&limits);
+        s.proxy_port = occupied_port;
+        let err = ensure_ports_available(&state, &s).unwrap_err();
+        assert!(err.starts_with("proxy_port:"));
+
+        // If our own ProxyController holds a running port, ensure_ports_available exempts it.
+        drop(occupant);
+        state.proxy.start(0, None, None).unwrap();
+        let running_port = state.proxy.status().port;
+        s.proxy_port = running_port;
+        assert!(ensure_ports_available(&state, &s).is_ok());
+
+        // Attempting to rebind to another occupied port fails while keeping running_port alive.
+        let occupant2 = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let occupied2 = occupant2.local_addr().unwrap().port();
+        assert!(state.proxy.start(occupied2, None, None).is_err());
+
+        // Atomic upstream switch works independently of proxy rebind.
+        state.proxy.set_upstream_port(29379);
+        assert_eq!(state.proxy.upstream_port(), 29379);
+
+        state.proxy.shutdown();
     }
 }

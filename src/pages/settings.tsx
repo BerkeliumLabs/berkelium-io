@@ -5,9 +5,11 @@ import { SettingsSpecsCard } from "@/components/settings-specs-card"
 import { SettingsTokenField } from "@/components/settings-token-field"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
+import { useProxyStatus } from "@/hooks/use-proxy-status"
 import { useSettings } from "@/hooks/use-settings"
 
 export function SettingsPage() {
+  const { proxyStatus } = useProxyStatus()
   const {
     specs,
     limits,
@@ -22,8 +24,12 @@ export function SettingsPage() {
     restartRequired,
     restarting,
     statusMessage,
+    engineOrigin,
+    externalKillNotice,
     refreshSpecs,
     saveSettings,
+    applyPortChanges,
+    checkPortAvailable,
     restartEngine,
     saveToken,
     clearToken,
@@ -77,6 +83,17 @@ export function SettingsPage() {
         </Alert>
       )}
 
+      {proxyStatus.state === "Error" && (
+        <Alert variant="destructive" role="alert">
+          <AlertTriangleIcon className="size-4" aria-hidden="true" />
+          <AlertTitle>Proxy Port Conflict</AlertTitle>
+          <AlertDescription>
+            {proxyStatus.error ??
+              `Proxy failed to bind on port ${proxyStatus.port}. Choose a different Proxy Port below and apply.`}
+          </AlertDescription>
+        </Alert>
+      )}
+
       {restartRequired && (
         <Alert role="status">
           <InfoIcon className="size-4" aria-hidden="true" />
@@ -115,7 +132,11 @@ export function SettingsPage() {
           limits={limits}
           saving={saving}
           saveError={saveError}
+          engineOrigin={engineOrigin}
+          externalKillNotice={externalKillNotice}
           onSave={saveSettings}
+          onApplyPortChanges={applyPortChanges}
+          onCheckPortAvailable={checkPortAvailable}
         />
       )}
 

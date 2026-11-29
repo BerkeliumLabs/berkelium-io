@@ -1,11 +1,12 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use duckdb::Connection;
 use serde::{Deserialize, Serialize};
 use tokio::process::Child;
-use tokio::task::JoinHandle;
+
+use crate::analytics::AnalyticsStore;
+use crate::proxy::ProxyController;
 
 const MAX_LOG_ENTRIES: usize = 5_000;
 pub const DEFAULT_INTERNAL_SERVE_PORT: u16 = 19379;
@@ -57,6 +58,54 @@ impl Default for EngineStatus {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProxyLifecycleState {
+    Stopped,
+    Running,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyStatus {
+    pub state: ProxyLifecycleState,
+    pub port: u16,
+    pub error: Option<String>,
+}
+
+impl Default for ProxyStatus {
+    fn default() -> Self {
+        Self {
+            state: ProxyLifecycleState::Stopped,
+            port: 9379,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum DuckdbLifecycleState {
+    Uninitialized,
+    Ready,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuckdbStatus {
+    pub state: DuckdbLifecycleState,
+    pub path: Option<String>,
+    pub error: Option<String>,
+}
+
+impl Default for DuckdbStatus {
+    fn default() -> Self {
+        Self {
+            state: DuckdbLifecycleState::Uninitialized,
+            path: None,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
     pub timestamp: chrono::DateTime<chrono::Utc>,
@@ -68,8 +117,9 @@ pub struct LogEntry {
 pub struct AppState {
     pub engine_child: Mutex<Option<Child>>,
     pub engine_status: Mutex<EngineStatus>,
-    pub proxy_handle: Mutex<Option<JoinHandle<()>>>,
-    pub duckdb_connection: Option<Mutex<Connection>>,
+    pub proxy: ProxyController,
+    pub analytics: Mutex<Option<Arc<AnalyticsStore>>>,
+    pub duckdb_status: Mutex<DuckdbStatus>,
     pub logs: Mutex<VecDeque<LogEntry>>,
     pub active_config: Mutex<ActiveConfig>,
     pub started_config_hash: Mutex<Option<u64>>,
@@ -84,8 +134,9 @@ impl Default for AppState {
         Self {
             engine_child: Mutex::new(None),
             engine_status: Mutex::new(EngineStatus::default()),
-            proxy_handle: Mutex::new(None),
-            duckdb_connection: None,
+            proxy: ProxyController::new(DEFAULT_INTERNAL_SERVE_PORT),
+            analytics: Mutex::new(None),
+            duckdb_status: Mutex::new(DuckdbStatus::default()),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             active_config: Mutex::new(ActiveConfig {
                 proxy_port: 9379,

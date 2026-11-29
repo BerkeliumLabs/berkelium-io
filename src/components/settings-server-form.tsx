@@ -1,8 +1,23 @@
-import { useEffect, useState } from "react"
-import { AlertTriangleIcon, RotateCcwIcon, SaveIcon } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { AlertTriangleIcon, InfoIcon, RotateCcwIcon, SaveIcon } from "lucide-react"
 
-import type { AppSettings, ConfigLimits } from "@/hooks/use-settings"
+import type {
+  AppSettings,
+  ApplyPortChangesResult,
+  ConfigLimits,
+  ExternalKillOutcome,
+} from "@/hooks/use-settings"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -29,7 +44,14 @@ interface SettingsServerFormProps {
   limits: ConfigLimits
   saving: boolean
   saveError: string | null
+  engineOrigin?: string
+  externalKillNotice?: ExternalKillOutcome | null
   onSave: (next: AppSettings) => Promise<void>
+  onApplyPortChanges: (next: AppSettings) => Promise<ApplyPortChangesResult>
+  onCheckPortAvailable: (
+    field: "proxy_port" | "internal_serve_port",
+    port: number
+  ) => Promise<boolean>
 }
 
 interface ValidationErrors {
@@ -45,10 +67,17 @@ export function SettingsServerForm({
   limits,
   saving,
   saveError,
+  engineOrigin = "none",
+  externalKillNotice = null,
   onSave,
+  onApplyPortChanges,
+  onCheckPortAvailable,
 }: SettingsServerFormProps) {
   const [draft, setDraft] = useState<AppSettings>(settings)
   const [errors, setErrors] = useState<ValidationErrors>({})
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const proxyInputRef = useRef<HTMLInputElement>(null)
+  const internalInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     setDraft(settings)
@@ -97,12 +126,61 @@ export function SettingsServerForm({
     }))
   }
 
+  const handlePortBlur = async (
+    field: "proxy_port" | "internal_serve_port",
+    port: number
+  ) => {
+    if (port < 1024 || port > 65535) return
+    if (draft.proxy_port === draft.internal_serve_port) return
+    const available = await onCheckPortAvailable(field, port)
+    setErrors((prev) => {
+      const next = { ...prev }
+      if (!available) {
+        next[field] = `Port ${port} is already in use.`
+      } else if (next[field]?.includes("already in use")) {
+        delete next[field]
+      }
+      return next
+    })
+  }
+
+  const proxyPortChanged = draft.proxy_port !== settings.proxy_port
+  const internalPortChanged =
+    draft.internal_serve_port !== settings.internal_serve_port
+  const portsChanged = proxyPortChanged || internalPortChanged
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const nextErrors = validateDraft(draft)
     setErrors(nextErrors)
-    if (Object.keys(nextErrors).length > 0) return
+    if (Object.keys(nextErrors).length > 0) {
+      if (nextErrors.proxy_port) proxyInputRef.current?.focus()
+      else if (nextErrors.internal_serve_port) internalInputRef.current?.focus()
+      return
+    }
+    if (portsChanged) {
+      setConfirmOpen(true)
+      return
+    }
     await onSave(draft)
+  }
+
+  const handleConfirmApplyPorts = async () => {
+    setConfirmOpen(false)
+    try {
+      await onApplyPortChanges(draft)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (msg.startsWith("proxy_port:")) {
+        const clean = msg.replace(/^proxy_port:\s*/, "")
+        setErrors((prev) => ({ ...prev, proxy_port: clean }))
+        proxyInputRef.current?.focus()
+      } else if (msg.startsWith("internal_serve_port:")) {
+        const clean = msg.replace(/^internal_serve_port:\s*/, "")
+        setErrors((prev) => ({ ...prev, internal_serve_port: clean }))
+        internalInputRef.current?.focus()
+      }
+    }
   }
 
   const handleReset = () => {
@@ -130,6 +208,29 @@ export function SettingsServerForm({
               <AlertTriangleIcon className="size-4" aria-hidden="true" />
               <AlertTitle>Unable to save settings</AlertTitle>
               <AlertDescription>{saveError}</AlertDescription>
+            </Alert>
+          )}
+
+          {externalKillNotice?.outcome === "failed" && (
+            <Alert variant="destructive" role="alert">
+              <AlertTriangleIcon className="size-4" aria-hidden="true" />
+              <AlertTitle>Previous External Engine Left Running</AlertTitle>
+              <AlertDescription>{externalKillNotice.reason}</AlertDescription>
+            </Alert>
+          )}
+
+          {externalKillNotice?.outcome === "killed" && (
+            <Alert role="status">
+              <InfoIcon className="size-4" aria-hidden="true" />
+              <AlertTitle>External Engine Stopped</AlertTitle>
+              <AlertDescription>
+                Stopped external <span className="font-mono">litert-lm</span>{" "}
+                process (PID {externalKillNotice.pid}) on port{" "}
+                <span className="font-mono tabular-nums">
+                  {externalKillNotice.old_port}
+                </span>{" "}
+                before switching ports.
+              </AlertDescription>
             </Alert>
           )}
 
@@ -303,6 +404,7 @@ export function SettingsServerForm({
             <div className="flex flex-col gap-2">
               <Label htmlFor="proxy-port-input">Proxy Port</Label>
               <Input
+                ref={proxyInputRef}
                 id="proxy-port-input"
                 type="number"
                 min={1024}
@@ -314,7 +416,12 @@ export function SettingsServerForm({
                     proxy_port: Number(e.target.value) || 0,
                   }))
                 }
-                aria-describedby="proxy-port-help"
+                onBlur={() => void handlePortBlur("proxy_port", draft.proxy_port)}
+                aria-describedby={
+                  errors.proxy_port
+                    ? "proxy-port-help proxy-port-error"
+                    : "proxy-port-help"
+                }
                 aria-invalid={Boolean(errors.proxy_port)}
                 className="font-mono tabular-nums"
               />
@@ -322,8 +429,13 @@ export function SettingsServerForm({
                 Local OpenAI proxy listener (default 9379).
               </p>
               {errors.proxy_port && (
-                <p role="alert" className="text-xs text-destructive">
-                  {errors.proxy_port}
+                <p
+                  id="proxy-port-error"
+                  role="alert"
+                  className="flex items-center gap-1 text-xs text-destructive"
+                >
+                  <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{errors.proxy_port}</span>
                 </p>
               )}
             </div>
@@ -331,6 +443,7 @@ export function SettingsServerForm({
             <div className="flex flex-col gap-2">
               <Label htmlFor="internal-port-input">Internal Serve Port</Label>
               <Input
+                ref={internalInputRef}
                 id="internal-port-input"
                 type="number"
                 min={1024}
@@ -342,7 +455,17 @@ export function SettingsServerForm({
                     internal_serve_port: Number(e.target.value) || 0,
                   }))
                 }
-                aria-describedby="internal-port-help"
+                onBlur={() =>
+                  void handlePortBlur(
+                    "internal_serve_port",
+                    draft.internal_serve_port
+                  )
+                }
+                aria-describedby={
+                  errors.internal_serve_port
+                    ? "internal-port-help internal-port-error"
+                    : "internal-port-help"
+                }
                 aria-invalid={Boolean(errors.internal_serve_port)}
                 className="font-mono tabular-nums"
               />
@@ -354,8 +477,13 @@ export function SettingsServerForm({
                 port (default 19379).
               </p>
               {errors.internal_serve_port && (
-                <p role="alert" className="text-xs text-destructive">
-                  {errors.internal_serve_port}
+                <p
+                  id="internal-port-error"
+                  role="alert"
+                  className="flex items-center gap-1 text-xs text-destructive"
+                >
+                  <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{errors.internal_serve_port}</span>
                 </p>
               )}
             </div>
@@ -397,10 +525,69 @@ export function SettingsServerForm({
           </Button>
           <Button type="submit" disabled={saving}>
             <SaveIcon className="mr-1.5 size-3.5" aria-hidden="true" />
-            {saving ? "Saving..." : "Save Configuration"}
+            {saving
+              ? "Saving..."
+              : portsChanged
+                ? "Apply Port Changes & Save"
+                : "Save Configuration"}
           </Button>
         </CardFooter>
       </Card>
+
+      <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Apply Port Changes?</AlertDialogTitle>
+            <AlertDialogDescription className="flex flex-col gap-2">
+              <span>
+                Saving these ports will immediately restart the affected local
+                services:
+              </span>
+              <ul className="list-disc pl-5 text-sm">
+                {proxyPortChanged && (
+                  <li>
+                    Reverse Proxy will rebind from port{" "}
+                    <span className="font-mono tabular-nums">
+                      {settings.proxy_port}
+                    </span>{" "}
+                    to{" "}
+                    <span className="font-mono tabular-nums">
+                      {draft.proxy_port}
+                    </span>
+                    .
+                  </li>
+                )}
+                {internalPortChanged && (
+                  <li>
+                    LiteRT-LM engine will switch from port{" "}
+                    <span className="font-mono tabular-nums">
+                      {settings.internal_serve_port}
+                    </span>{" "}
+                    to{" "}
+                    <span className="font-mono tabular-nums">
+                      {draft.internal_serve_port}
+                    </span>
+                    .
+                  </li>
+                )}
+              </ul>
+              {internalPortChanged && engineOrigin === "external" && (
+                <span className="font-medium text-foreground">
+                  Warning: The externally attached litert-lm process on port{" "}
+                  {settings.internal_serve_port} will be stopped before
+                  re-attaching or starting on port {draft.internal_serve_port}.
+                </span>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleConfirmApplyPorts()}>
+              Apply &amp; Restart
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </form>
   )
 }
