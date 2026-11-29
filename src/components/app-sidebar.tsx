@@ -14,7 +14,6 @@ import {
 import {
   ChartNoAxesCombinedIcon,
   CircleHelpIcon,
-  CommandIcon,
   LayoutDashboardIcon,
   MessageSquareTextIcon,
   NetworkIcon,
@@ -91,8 +90,12 @@ export function AppSidebar({
                   onNavigate("/")
                 }}
               >
-                <CommandIcon className="size-5!" />
-                <span className="text-base font-semibold">Berkelium Labs</span>
+                <img
+                  src="/berkelium-labs-logo.png"
+                  alt=""
+                  className="size-5 object-contain"
+                />
+                <span className="text-base font-semibold">Berkelium IO</span>
               </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
