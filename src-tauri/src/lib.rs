@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod analytics;
 mod litert;
+mod models;
 mod paths;
 mod prereqs;
 mod process;
@@ -51,6 +52,7 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .setup(|app| {
@@ -126,6 +128,12 @@ pub fn run() {
             proxy::get_proxy_status,
             proxy::restart_proxy,
             analytics::get_analytics,
+            models::list_models,
+            models::pull_model,
+            models::import_model,
+            models::cancel_model_job,
+            models::get_model_job_status,
+            models::remove_model,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
@@ -133,6 +141,7 @@ pub fn run() {
     app.run(|app_handle, event| {
         if let tauri::RunEvent::Exit = event {
             let state = app_handle.state::<AppState>();
+            models::shutdown_active_model_job(&state);
             litert::shutdown_managed_engine(&state);
             state.proxy.shutdown();
             let store = state

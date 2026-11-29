@@ -70,3 +70,131 @@ export async function ensureEngineRunning(): Promise<EngineStatus> {
 export async function getEngineStatus(): Promise<EngineStatus> {
   return invoke<EngineStatus>("get_engine_status")
 }
+
+export interface TokenStatus {
+  configured: boolean
+  session_only: boolean
+}
+
+export type ModelCapability = "chat" | "embedding" | "multimodal" | "unknown"
+export type ModelSource = "cli" | "api" | "both"
+
+export interface ModelInfo {
+  id: string
+  name: string
+  size: string | null
+  modified: string | null
+  capability: ModelCapability
+  backend: string | null
+  source: ModelSource
+}
+
+export interface ModelListResult {
+  models_dir: string | null
+  models: ModelInfo[]
+}
+
+export type ModelJobKind = "pull" | "import"
+export type ModelJobState =
+  | "idle"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+
+export interface ModelJobStatus {
+  job_id: string | null
+  kind: ModelJobKind | null
+  state: ModelJobState
+  target: string | null
+  progress_pct: number | null
+  logs: string[]
+  error: string | null
+  auth_error: boolean
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface ModelProgressEvent {
+  job_id: string
+  kind: ModelJobKind
+  progress_pct: number | null
+  line: string
+}
+
+export interface CuratedModelPreset {
+  id: string
+  label: string
+  modelFile?: string
+  capability: Exclude<ModelCapability, "unknown">
+  sizeHint: string
+  description: string
+  requiresHfToken: boolean
+}
+
+export const CURATED_MODEL_PRESETS: CuratedModelPreset[] = [
+  {
+    id: "litert-community/embeddinggemma-2-740m-litert-lm",
+    label: "EmbeddingGemma 2 (740M)",
+    capability: "embedding",
+    sizeHint: "~485 MB",
+    description: "Omnimodal vector embeddings for local RAG and semantic search.",
+    requiresHfToken: false,
+  },
+  {
+    id: "litert-community/gemma-4-E2B-it-litert-lm",
+    label: "Gemma 4 E2B Instruct",
+    modelFile: "gemma-4-E2B-it.litertlm",
+    capability: "multimodal",
+    sizeHint: "~2.58 GB",
+    description: "Fast instruction-tuned on-device model with MTP decode.",
+    requiresHfToken: false,
+  },
+  {
+    id: "litert-community/gemma-4-E4B-it-litert-lm",
+    label: "Gemma 4 E4B Instruct",
+    modelFile: "gemma-4-E4B-it.litertlm",
+    capability: "multimodal",
+    sizeHint: "~3.65 GB",
+    description: "Higher-capacity 128K context multimodal reasoning model.",
+    requiresHfToken: false,
+  },
+]
+
+export async function listModels(): Promise<ModelListResult> {
+  return invoke<ModelListResult>("list_models")
+}
+
+export async function pullModel(
+  repoId: string,
+  modelFile?: string,
+  alias?: string
+): Promise<ModelJobStatus> {
+  return invoke<ModelJobStatus>("pull_model", {
+    repoId,
+    modelFile: modelFile?.trim() ? modelFile.trim() : null,
+    alias: alias?.trim() ? alias.trim() : null,
+  })
+}
+
+export async function importModel(
+  localPath: string,
+  alias?: string
+): Promise<ModelJobStatus> {
+  return invoke<ModelJobStatus>("import_model", {
+    localPath,
+    alias: alias?.trim() ? alias.trim() : null,
+  })
+}
+
+export async function cancelModelJob(): Promise<ModelJobStatus> {
+  return invoke<ModelJobStatus>("cancel_model_job")
+}
+
+export async function getModelJobStatus(): Promise<ModelJobStatus> {
+  return invoke<ModelJobStatus>("get_model_job_status")
+}
+
+export async function removeModel(modelId: string): Promise<void> {
+  return invoke<void>("remove_model", { modelId })
+}

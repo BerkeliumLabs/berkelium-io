@@ -19,3 +19,21 @@
 4. **Destructive Token Clear Confirmation**:
    - **Choice**: Use `AlertDialog` (`src/components/ui/alert-dialog.tsx`) before clearing a stored Hugging Face token.
    - **Rationale**: Prevents accidental credential loss (SC 3.3.4) with built-in focus trapping, `Escape` dismissal, and focus restoration.
+
+## `/models` Page & Empty-Model Gate Pattern Choices
+
+1. **Installed Models Inventory Table (`src/components/models-installed-table.tsx`)**:
+   - **Choice**: Use native `<table>` (`src/components/ui/table.tsx`) with `<TableCaption className="sr-only">`, `<TableHead scope="col">`, `<th scope="row">`, and disambiguated per-row delete labels (`aria-label="Remove model <id>"`).
+   - **Rationale**: Preserves native table cell/header navigation for screen readers without making non-interactive cells focusable (`guide-tables.md`).
+
+2. **Destructive Model Removal Focus Restoration (`src/pages/models.tsx`, `src/components/model-delete-dialog.tsx`)**:
+   - **Choice**: Use Radix `AlertDialog` (`role="alertdialog"`) showing the exact `model.id` and `size`; after confirmed deletion removes the row and unmounts its trigger button, programmatically move focus to the Installed Models `<h2>` (`tabIndex={-1}`).
+   - **Rationale**: Prevents focus from falling back to `<body>` when the deleted row's Remove button is removed from the DOM (`guide-modals.md`).
+
+3. **Curated Quick-Pick Presets (`src/components/model-pull-card.tsx`)**:
+   - **Choice**: Group preset buttons in `role="group" aria-label="Recommended model presets"` with `aria-pressed` toggle state that populates the repository input without auto-submitting.
+   - **Rationale**: Keeps selection explicit and reversible before triggering a large network download (`SC 3.2.2`).
+
+4. **Streaming Transfer Logs (`src/components/model-operation-log.tsx`)**:
+   - **Choice**: Use `aria-live="off"` and `tabIndex={0}` on the monospace `<ScrollArea>` log output while keeping discrete state announcements in a standing `role="status"` region and failures in `role="alert"`.
+   - **Rationale**: Prevents high-frequency CLI progress lines from flooding screen readers while keeping logs keyboard-scrollable.

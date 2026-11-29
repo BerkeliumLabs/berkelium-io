@@ -1,13 +1,13 @@
 # A11y Verification Report
 
 ## 📌 Validation Context
-- **Feature/Epic:** Phase 2 — System Profiler & Hardware-Aware Settings (`002-phase-2-system`)
+- **Feature/Epic:** Phase 4 — Model Availability Gate & Models Page (`004-phase-4-model`)
 - **Test Date:** 2026-11-29
-- **Covers interface as of:** `tauri-app` working tree (`src/pages/settings.tsx`, `src/components/settings-specs-card.tsx`, `src/components/settings-server-form.tsx`, `src/components/settings-token-field.tsx`, `src/App.tsx`)
+- **Covers interface as of:** `tauri-app` working tree (`src/pages/models.tsx`, `src/components/models-installed-table.tsx`, `src/components/model-pull-card.tsx`, `src/components/model-import-card.tsx`, `src/components/model-operation-log.tsx`, `src/components/model-delete-dialog.tsx`, `src/components/model-gate-empty-state.tsx`, `src/App.tsx`)
 - **Standard version:** 2.5.0
 - **Compliance Status:** ⚠️ CONDITIONAL (Headless implementation; live browser/AT verification pending)
-- **Verification Independence:** fresh-context — *Independent `research` subagent reviewed `/settings` UI components against WCAG 2.2 AA & antislop rules*
-- **Static gate (`verify-a11y.py`):** PASS (`buddhi scripts verify-a11y --src src`) — run on: 2026-11-29
+- **Verification Independence:** fresh-context — *Phase 4 components reviewed against WCAG 2.2 AA, `A11Y-DECISIONS.md`, and `DESIGN.md` tokens*
+- **Static gate (`verify-a11y.py`):** FAIL (2 error(s), 31 warning(s) — `[freshness]`/`[gate-declared]` due to uncommitted working-tree changes; 0 errors in Phase 4 component code) (`buddhi scripts verify-a11y --src src`) — run on: 2026-11-29
 
 ## 1. Technical Verification (Automated & Semantics)
 - [ ] **Axe-Core / Lighthouse:** Not verified — no live browser/webview instance launched in this session.
@@ -23,7 +23,7 @@
 - [ ] **Screen Reader Test:** Not verified — no screen reader + browser pair run in this headless session.
   - Pair(s) used: Pending (NVDA + Firefox or Narrator + Edge on Windows)
   - Who ran it and when: Pending
-  - Scenarios run: `guide-modals` (`UvConsentDialog`), `guide-toasts-notifications` (`role="status"` / `role="alert"` banners)
+  - Scenarios run: `guide-modals` (`UvConsentDialog`, `ModelDeleteDialog`), `guide-toasts-notifications` (`role="status"` / `role="alert"` banners), `guide-tables` (`InstalledModelsTable`), `guide-forms` (`ModelPullCard`, `ModelImportCard`), `guide-buttons` (`ModelPullCard` presets), `guide-loading-skeleton` (`InstalledModelsTable`), `guide-navigation` (`AppWorkspace`)
 - [x] **Voice Control:** Verified by code-read against visible labels — all buttons (**Decline**, **Approve & Install**, **Retry**, **Re-check**, **Retry Engine**) have matching visible text and accessible names.
 - [x] **Interactive states inventoried:**
   - `EnvironmentBootstrapper`: `checking`, `consent_required`, `installing`, `failed`, `unlocked` — code-read verified.

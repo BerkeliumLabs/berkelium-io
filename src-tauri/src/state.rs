@@ -114,6 +114,60 @@ pub struct LogEntry {
     pub line: String,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelJobKind {
+    Pull,
+    Import,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelJobState {
+    Idle,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelJobStatus {
+    pub job_id: Option<String>,
+    pub kind: Option<ModelJobKind>,
+    pub state: ModelJobState,
+    pub target: Option<String>,
+    pub progress_pct: Option<f32>,
+    pub logs: Vec<String>,
+    pub error: Option<String>,
+    pub auth_error: bool,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+}
+
+impl Default for ModelJobStatus {
+    fn default() -> Self {
+        Self {
+            job_id: None,
+            kind: None,
+            state: ModelJobState::Idle,
+            target: None,
+            progress_pct: None,
+            logs: Vec::new(),
+            error: None,
+            auth_error: false,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+}
+
+pub struct ActiveModelJobHandle {
+    pub job_id: String,
+    pub pid: Option<u32>,
+    pub cancel_tx: Option<tokio::sync::oneshot::Sender<()>>,
+}
+
 pub struct AppState {
     pub engine_child: Mutex<Option<Child>>,
     pub engine_status: Mutex<EngineStatus>,
@@ -127,6 +181,8 @@ pub struct AppState {
     pub session_hf_token: Mutex<Option<String>>,
     pub install_lock: tokio::sync::Mutex<()>,
     pub resolved_tools: Mutex<HashMap<String, PathBuf>>,
+    pub model_job_status: Mutex<ModelJobStatus>,
+    pub model_job_handle: Mutex<Option<ActiveModelJobHandle>>,
 }
 
 impl Default for AppState {
@@ -149,6 +205,8 @@ impl Default for AppState {
             session_hf_token: Mutex::new(None),
             install_lock: tokio::sync::Mutex::new(()),
             resolved_tools: Mutex::new(HashMap::new()),
+            model_job_status: Mutex::new(ModelJobStatus::default()),
+            model_job_handle: Mutex::new(None),
         }
     }
 }

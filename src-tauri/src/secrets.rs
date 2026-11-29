@@ -120,10 +120,38 @@ pub fn get_hf_token(state: &AppState) -> Option<String> {
 }
 
 pub fn redact_secret(line: &str, secret: Option<&str>) -> String {
-    match secret {
+    let redacted = match secret {
         Some(tok) if !tok.is_empty() => line.replace(tok, "[REDACTED]"),
         _ => line.to_string(),
+    };
+    redact_hf_tokens(&redacted)
+}
+
+/// Masks any `hf_<token>` substrings (at least 10 alphanumeric/underscore chars)
+/// so leaked environment tokens never reach UI events or logs.
+pub fn redact_hf_tokens(line: &str) -> String {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"hf_") {
+            let mut end = i + 3;
+            while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                end += 1;
+            }
+            if end - (i + 3) >= 10 {
+                out.push_str("[REDACTED]");
+                i = end;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().expect("valid utf-8 boundary");
+        out.push(ch);
+        i += ch.len_utf8();
     }
+
+    out
 }
 
 fn update_settings_token_flag(configured: bool) {
@@ -256,5 +284,12 @@ mod tests {
             redact_secret(line, Some("hf_secret_123")),
             "Using HF_TOKEN=[REDACTED] to fetch model"
         );
+    }
+
+    #[test]
+    fn redact_hf_tokens_scrubs_untracked_hf_pattern() {
+        let line = "Authorization: Bearer hf_AbCdEfGhIjKlMnOpQr1234";
+        assert_eq!(redact_secret(line, None), "Authorization: Bearer [REDACTED]");
+        assert_eq!(redact_hf_tokens("hf_short"), "hf_short");
     }
 }

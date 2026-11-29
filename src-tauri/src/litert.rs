@@ -14,13 +14,16 @@ const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const ENGINE_READY_TIMEOUT: Duration = Duration::from_secs(30);
 const ENGINE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ModelInfo {
-    pub id: String,
-    pub name: String,
-    pub size: Option<String>,
-    pub capability: Option<String>,
-    pub backend: Option<String>,
+/// Resolves the `litert-lm` executable path from `AppState::resolved_tools`,
+/// falling back to `"litert-lm"` on `PATH`.
+pub fn resolve_litert_bin(state: &AppState) -> String {
+    state
+        .resolved_tools
+        .lock()
+        .expect("resolved tools lock poisoned")
+        .get("litert-lm")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "litert-lm".to_string())
 }
 
 /// Probes `http://127.0.0.1:<port>/v1/models` with a 1-second timeout.
@@ -166,13 +169,7 @@ pub async fn ensure_engine_running(
         return Ok(state.get_engine_status());
     }
 
-    let litert_bin = state
-        .resolved_tools
-        .lock()
-        .expect("resolved tools lock poisoned")
-        .get("litert-lm")
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "litert-lm".to_string());
+    let litert_bin = resolve_litert_bin(&state);
 
     let config_path = AppPaths::resolve()
         .map(|p| p.litert_config_managed)
