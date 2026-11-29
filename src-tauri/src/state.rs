@@ -1,4 +1,5 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use duckdb::Connection;
@@ -7,6 +8,7 @@ use tokio::process::Child;
 use tokio::task::JoinHandle;
 
 const MAX_LOG_ENTRIES: usize = 5_000;
+pub const DEFAULT_INTERNAL_SERVE_PORT: u16 = 19379;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ActiveConfig {
@@ -19,6 +21,42 @@ pub struct ActiveConfig {
     pub mtp_enabled: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum EngineLifecycleState {
+    Stopped,
+    Starting,
+    Running,
+    AttachedExternal,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EngineOrigin {
+    None,
+    Managed,
+    External,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineStatus {
+    pub state: EngineLifecycleState,
+    pub origin: EngineOrigin,
+    pub port: u16,
+    pub error: Option<String>,
+}
+
+impl Default for EngineStatus {
+    fn default() -> Self {
+        Self {
+            state: EngineLifecycleState::Stopped,
+            origin: EngineOrigin::None,
+            port: DEFAULT_INTERNAL_SERVE_PORT,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct LogEntry {
     pub timestamp: chrono::DateTime<chrono::Utc>,
@@ -29,25 +67,31 @@ pub struct LogEntry {
 
 pub struct AppState {
     pub engine_child: Mutex<Option<Child>>,
+    pub engine_status: Mutex<EngineStatus>,
     pub proxy_handle: Mutex<Option<JoinHandle<()>>>,
     pub duckdb_connection: Option<Mutex<Connection>>,
     pub logs: Mutex<VecDeque<LogEntry>>,
     pub active_config: Mutex<ActiveConfig>,
+    pub install_lock: tokio::sync::Mutex<()>,
+    pub resolved_tools: Mutex<HashMap<String, PathBuf>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         Self {
             engine_child: Mutex::new(None),
+            engine_status: Mutex::new(EngineStatus::default()),
             proxy_handle: Mutex::new(None),
             duckdb_connection: None,
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
             active_config: Mutex::new(ActiveConfig {
                 proxy_port: 9379,
-                internal_serve_port: 19379,
+                internal_serve_port: DEFAULT_INTERNAL_SERVE_PORT,
                 backend: "cpu".to_string(),
                 ..ActiveConfig::default()
             }),
+            install_lock: tokio::sync::Mutex::new(()),
+            resolved_tools: Mutex::new(HashMap::new()),
         }
     }
 }
@@ -59,5 +103,20 @@ impl AppState {
             logs.pop_front();
         }
         logs.push_back(entry);
+    }
+
+    pub fn set_engine_status(&self, status: EngineStatus) {
+        let mut guard = self
+            .engine_status
+            .lock()
+            .expect("engine status lock is poisoned");
+        *guard = status;
+    }
+
+    pub fn get_engine_status(&self) -> EngineStatus {
+        self.engine_status
+            .lock()
+            .expect("engine status lock is poisoned")
+            .clone()
     }
 }

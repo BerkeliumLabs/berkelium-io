@@ -1,4 +1,15 @@
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, State};
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+use crate::process::hidden_tokio_command;
+use crate::state::{AppState, EngineLifecycleState, EngineOrigin, EngineStatus, LogEntry};
+
+const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
+const ENGINE_READY_TIMEOUT: Duration = Duration::from_secs(30);
+const ENGINE_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ModelInfo {
@@ -7,4 +18,315 @@ pub struct ModelInfo {
     pub size: Option<String>,
     pub capability: Option<String>,
     pub backend: Option<String>,
+}
+
+/// Probes `http://127.0.0.1:<port>/v1/models` with a 1-second timeout.
+pub async fn probe_engine_health(port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(HEALTH_PROBE_TIMEOUT)
+        .build()
+    else {
+        return false;
+    };
+
+    let url = format!("http://127.0.0.1:{port}/v1/models");
+    matches!(client.get(&url).send().await, Ok(resp) if resp.status().is_success())
+}
+
+fn spawn_log_pump(
+    app: AppHandle,
+    stream_name: &'static str,
+    reader: impl tokio::io::AsyncRead + Unpin + Send + 'static,
+) {
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(reader).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let level = if stream_name == "stderr" {
+                "warn"
+            } else {
+                "info"
+            };
+            let state = app.state::<AppState>();
+            state.push_log(LogEntry {
+                timestamp: chrono::Utc::now(),
+                stream: stream_name.to_string(),
+                level: level.to_string(),
+                line,
+            });
+        }
+    });
+}
+
+fn recent_error_tail(state: &AppState) -> Option<String> {
+    let logs = state.logs.lock().expect("log buffer lock poisoned");
+    let tail: Vec<&str> = logs
+        .iter()
+        .rev()
+        .filter(|entry| entry.stream == "stderr")
+        .take(5)
+        .map(|entry| entry.line.as_str())
+        .collect();
+    if tail.is_empty() {
+        None
+    } else {
+        Some(tail.into_iter().rev().collect::<Vec<_>>().join(" | "))
+    }
+}
+
+/// Pure attach-decision helper for unit testing without spawning a real server.
+pub async fn evaluate_existing_engine<F, Fut>(state: &AppState, port: u16, probe: F) -> bool
+where
+    F: FnOnce(u16) -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    state.set_engine_status(EngineStatus {
+        state: EngineLifecycleState::Starting,
+        origin: EngineOrigin::None,
+        port,
+        error: None,
+    });
+
+    if probe(port).await {
+        state.set_engine_status(EngineStatus {
+            state: EngineLifecycleState::AttachedExternal,
+            origin: EngineOrigin::External,
+            port,
+            error: None,
+        });
+        return true;
+    }
+
+    false
+}
+
+/// Ensures `litert-lm serve` is reachable on the configured internal port:
+/// attaches if already healthy, otherwise spawns a managed child process and waits for health.
+#[tauri::command]
+pub async fn ensure_engine_running(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<EngineStatus, String> {
+    let port = state
+        .active_config
+        .lock()
+        .expect("active config lock poisoned")
+        .internal_serve_port;
+
+    // Check if our managed child is already running and healthy.
+    let has_live_child = {
+        let mut child_guard = state
+            .engine_child
+            .lock()
+            .expect("engine child lock poisoned");
+        if let Some(child) = child_guard.as_mut() {
+            if matches!(child.try_wait(), Ok(None)) {
+                true
+            } else {
+                *child_guard = None;
+                false
+            }
+        } else {
+            false
+        }
+    };
+
+    if has_live_child && probe_engine_health(port).await {
+        let status = EngineStatus {
+            state: EngineLifecycleState::Running,
+            origin: EngineOrigin::Managed,
+            port,
+            error: None,
+        };
+        state.set_engine_status(status.clone());
+        return Ok(status);
+    }
+
+    if evaluate_existing_engine(&state, port, probe_engine_health).await {
+        return Ok(state.get_engine_status());
+    }
+
+    let litert_bin = state
+        .resolved_tools
+        .lock()
+        .expect("resolved tools lock poisoned")
+        .get("litert-lm")
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "litert-lm".to_string());
+
+    let port_str = port.to_string();
+    let mut cmd = hidden_tokio_command(&litert_bin);
+    cmd.args([
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &port_str,
+        "--verbose",
+    ]);
+    cmd.kill_on_drop(true);
+
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            let status = EngineStatus {
+                state: EngineLifecycleState::Error,
+                origin: EngineOrigin::None,
+                port,
+                error: Some(format!("Failed to spawn `{litert_bin} serve`: {err}")),
+            };
+            state.set_engine_status(status.clone());
+            return Ok(status);
+        }
+    };
+
+    if let Some(stdout) = child.stdout.take() {
+        spawn_log_pump(app.clone(), "stdout", stdout);
+    }
+    if let Some(stderr) = child.stderr.take() {
+        spawn_log_pump(app, "stderr", stderr);
+    }
+
+    {
+        let mut child_guard = state
+            .engine_child
+            .lock()
+            .expect("engine child lock poisoned");
+        *child_guard = Some(child);
+    }
+
+    let deadline = tokio::time::Instant::now() + ENGINE_READY_TIMEOUT;
+    loop {
+        if probe_engine_health(port).await {
+            let status = EngineStatus {
+                state: EngineLifecycleState::Running,
+                origin: EngineOrigin::Managed,
+                port,
+                error: None,
+            };
+            state.set_engine_status(status.clone());
+            return Ok(status);
+        }
+
+        // Check if the child exited prematurely (e.g. port conflict with non-LiteRT process).
+        let exited = {
+            let mut child_guard = state
+                .engine_child
+                .lock()
+                .expect("engine child lock poisoned");
+            match child_guard.as_mut() {
+                Some(child) => match child.try_wait() {
+                    Ok(Some(exit_status)) => {
+                        *child_guard = None;
+                        Some(exit_status)
+                    }
+                    _ => None,
+                },
+                None => None,
+            }
+        };
+
+        if let Some(exit_status) = exited {
+            let tail = recent_error_tail(&state)
+                .map(|t| format!(": {t}"))
+                .unwrap_or_default();
+            let status = EngineStatus {
+                state: EngineLifecycleState::Error,
+                origin: EngineOrigin::None,
+                port,
+                error: Some(format!(
+                    "litert-lm serve exited prematurely (code {:?}, port {port} may be in use){tail}",
+                    exit_status.code()
+                )),
+            };
+            state.set_engine_status(status.clone());
+            return Ok(status);
+        }
+
+        if tokio::time::Instant::now() >= deadline {
+            shutdown_managed_engine(&state);
+            let status = EngineStatus {
+                state: EngineLifecycleState::Error,
+                origin: EngineOrigin::None,
+                port,
+                error: Some(format!(
+                    "Timed out waiting for litert-lm serve on 127.0.0.1:{port} to become healthy."
+                )),
+            };
+            state.set_engine_status(status.clone());
+            return Ok(status);
+        }
+
+        tokio::time::sleep(ENGINE_POLL_INTERVAL).await;
+    }
+}
+
+#[tauri::command]
+pub fn get_engine_status(state: State<'_, AppState>) -> EngineStatus {
+    state.get_engine_status()
+}
+
+/// Terminates only the `litert-lm serve` child process spawned by Berkelium IO.
+/// Externally attached instances are never touched because `engine_child` is `None`.
+pub fn shutdown_managed_engine(state: &AppState) {
+    let mut child_guard = state
+        .engine_child
+        .lock()
+        .expect("engine child lock poisoned");
+    if let Some(mut child) = child_guard.take() {
+        let _ = child.start_kill();
+    }
+    let current = state.get_engine_status();
+    if current.origin == EngineOrigin::Managed {
+        state.set_engine_status(EngineStatus {
+            state: EngineLifecycleState::Stopped,
+            origin: EngineOrigin::None,
+            port: current.port,
+            error: None,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn attaches_when_external_server_is_healthy() {
+        let state = AppState::default();
+        let attached = evaluate_existing_engine(&state, 19379, |_| async { true }).await;
+
+        assert!(attached);
+        let status = state.get_engine_status();
+        assert_eq!(status.state, EngineLifecycleState::AttachedExternal);
+        assert_eq!(status.origin, EngineOrigin::External);
+        assert_eq!(status.port, 19379);
+    }
+
+    #[tokio::test]
+    async fn stays_starting_when_no_external_server_answers() {
+        let state = AppState::default();
+        let attached = evaluate_existing_engine(&state, 19379, |_| async { false }).await;
+
+        assert!(!attached);
+        let status = state.get_engine_status();
+        assert_eq!(status.state, EngineLifecycleState::Starting);
+        assert_eq!(status.origin, EngineOrigin::None);
+    }
+
+    #[test]
+    fn shutdown_does_not_alter_external_attachment() {
+        let state = AppState::default();
+        state.set_engine_status(EngineStatus {
+            state: EngineLifecycleState::AttachedExternal,
+            origin: EngineOrigin::External,
+            port: 19379,
+            error: None,
+        });
+
+        shutdown_managed_engine(&state);
+
+        let status = state.get_engine_status();
+        assert_eq!(status.state, EngineLifecycleState::AttachedExternal);
+        assert_eq!(status.origin, EngineOrigin::External);
+    }
 }
