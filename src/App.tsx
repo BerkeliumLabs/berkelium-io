@@ -16,6 +16,7 @@ import { ModelGateEmptyState } from "@/components/model-gate-empty-state"
 import { PagePlaceholder } from "@/components/page-placeholder"
 import { SectionCards } from "@/components/section-cards"
 import { SiteHeader } from "@/components/site-header"
+import { ChatPage } from "@/pages/chat"
 import { ModelsPage } from "@/pages/models"
 import { LogsPage } from "@/pages/logs"
 import { SettingsPage } from "@/pages/settings"
@@ -192,13 +193,8 @@ function AppWorkspace({
               <LogsPage engineState={engineStatus?.state} />
             ) : pathname === "/settings" ? (
               <SettingsPage />
-            ) : pathname === "/chat" && modelsState.isEmpty ? (
-              <ModelGateEmptyState
-                title="Install a chat model to start"
-                description="No local LiteRT-LM models were found. Pull or import a model before starting a conversation."
-                recommendedModelId="litert-community/gemma-4-E2B-it-litert-lm"
-                onNavigateModels={() => onNavigate("/models")}
-              />
+            ) : pathname === "/chat" ? (
+              <ChatPage onNavigate={onNavigate} />
             ) : pathname === "/embeddings" && modelsState.isEmpty ? (
               <ModelGateEmptyState
                 title="Install an embedding model to start"

@@ -1359,4 +1359,90 @@ mod tests {
         assert_eq!(controller.status().state, ProxyLifecycleState::Running);
         controller.shutdown();
     }
+
+    #[tokio::test]
+    async fn cors_preflight_and_internal_streaming_abort_records_499() {
+        use futures_util::StreamExt;
+
+        let stub = Router::new().route(
+            "/v1/chat/completions",
+            post(|| async {
+                let s = futures_util::stream::unfold(0usize, |step| async move {
+                    match step {
+                        0 => Some((
+                            Ok::<Bytes, std::io::Error>(Bytes::from_static(
+                                b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n",
+                            )),
+                            1,
+                        )),
+                        1 => {
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                            Some((Ok(Bytes::from_static(b"data: [DONE]\n\n")), 2))
+                        }
+                        _ => None,
+                    }
+                });
+                (
+                    StatusCode::OK,
+                    [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                    Body::from_stream(s),
+                )
+            }),
+        );
+
+        let (upstream_port, upstream_handle) = spawn_stub_upstream(stub).await;
+        let store = Arc::new(AnalyticsStore::open_in_memory().unwrap());
+        let controller = ProxyController::new(upstream_port);
+        controller.start(0, Some(Arc::clone(&store)), None).unwrap();
+        let proxy_port = controller.status().port;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let preflight = client
+            .request(
+                reqwest::Method::OPTIONS,
+                format!("http://127.0.0.1:{proxy_port}/v1/chat/completions"),
+            )
+            .header("Origin", "http://localhost:1420")
+            .header("Access-Control-Request-Method", "POST")
+            .header(
+                "Access-Control-Request-Headers",
+                "content-type, x-berkelium-client",
+            )
+            .send()
+            .await
+            .unwrap();
+        assert!(preflight.status().is_success());
+
+        let resp = client
+            .post(format!("http://127.0.0.1:{proxy_port}/v1/chat/completions"))
+            .header("X-Berkelium-Client", "internal")
+            .json(&json!({ "model": "gemma-4", "stream": true, "messages": [] }))
+            .send()
+            .await
+            .unwrap();
+        let mut stream = resp.bytes_stream();
+        let _ = stream.next().await.unwrap().unwrap();
+        drop(stream);
+
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(store.flush(Duration::from_secs(2)));
+
+        {
+            let conn = store.read_connection().lock().unwrap();
+            let (status, is_streaming, client_type): (i32, bool, String) = conn
+                .query_row(
+                    "SELECT status_code, is_streaming, client_type FROM request_telemetry LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .unwrap();
+            assert_eq!(status, 499);
+            assert!(is_streaming);
+            assert_eq!(client_type, "internal");
+        }
+
+        controller.shutdown();
+        upstream_handle.abort();
+        store.shutdown(Duration::from_secs(2));
+    }
 }

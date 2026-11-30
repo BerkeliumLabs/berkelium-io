@@ -197,3 +197,32 @@
     @apply font-sans;
     }
 }
+
+@keyframes trace-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@utility shimmer {
+  background: linear-gradient(
+    90deg,
+    currentColor 25%,
+    color-mix(in oklch, currentColor 45%, transparent) 50%,
+    currentColor 75%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: trace-shimmer 2s linear infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    background: none;
+    color: inherit;
+    animation: none;
+  }
+}

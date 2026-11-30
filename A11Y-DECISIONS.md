@@ -47,3 +47,21 @@
 2. **Auto-Scroll Pause & Jump-to-Latest (`src/components/logs-toolbar.tsx`, `src/components/logs-viewer.tsx`)**:
    - **Choice**: Pair a `Switch` labelled `"Auto-scroll"` (static setting name, never state-flipping) with automatic pause on upward scroll and a **Jump to latest** button using instant scroll (`align: "end"`) without smooth-scroll animation.
    - **Rationale**: Prevents unexpected scroll jumps while reading earlier lines and avoids vestibular motion triggers (`prefers-reduced-motion`).
+
+## `/chat` Page Pattern Choices
+
+1. **Streaming Transcript Live Region (`src/components/chat-message-list.tsx`, `src/pages/chat.tsx`)**:
+   - **Choice**: Set `role="log"` and `aria-live="off"` on the scrollable transcript viewport, `aria-busy={isStreaming}` on the active assistant `<article>`, and announce only discrete lifecycle transitions (`"Generating response"`, `"Response ready, N words"`, `"Generation stopped"`, `"Conversation cleared"`) in a standing `sr-only` `role="status"` region (never stacking `aria-live` on `role="status"`).
+   - **Rationale**: Prevents screen-reader stutter/flooding on every streamed SSE token while keeping status transitions and errors (`role="alert"`) perceivable (`guide-generative-ui.md` §0–§2).
+
+2. **Generation Parameter Sliders (`temperature`, `max_tokens` in `src/components/chat-parameters-popover.tsx`)**:
+   - **Choice**: Pair each Radix `Slider` with a synchronized `<Input type="number">` and `aria-describedby` ceiling helper text (`settings.max_output_tokens`).
+   - **Rationale**: Satisfies WCAG 2.5.7 (Dragging Movements) and matches `/settings` precision controls.
+
+3. **Disambiguated Message Actions & Heading Offset (`src/components/chat-message-item.tsx`, `src/components/chat-markdown.tsx`)**:
+   - **Choice**: Give each turn a real `<h3>` speaker heading (`You` / `Assistant`) + `<time dateTime={...}>`, offset Markdown headings to `<h4>`–`<h6>`, and use Label-in-Name `aria-label`s (`Copy message N`, `Regenerate response N`, `Copy <lang> snippet`).
+   - **Rationale**: Enables heading navigation across turns without colliding with page headings and disambiguates repeated action buttons for screen-reader and voice-control users (SC 2.5.3).
+
+4. **Smart Auto-Scroll & Instant Jump (`src/components/chat-message-list.tsx`)**:
+   - **Choice**: Auto-pause auto-scroll when the user scrolls >36px above bottom, show a **Scroll to bottom** button using `behavior: "instant"`, and provide a focus-accessible **Skip to latest response** control that focuses the latest assistant `<h3>` (`tabIndex={-1}`).
+   - **Rationale**: Never yanks focus while typing or reading earlier turns (`guide-generative-ui.md` §2.3) and avoids smooth-scroll vestibular triggers.
