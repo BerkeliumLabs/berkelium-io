@@ -109,6 +109,7 @@ All color tokens are defined in `src/index.css` using OKLCH values for perceptua
   - `/chat` (`Chat`): Streaming conversation UI backed by `litert-lm serve`.
   - `/embeddings` (`Embeddings`): Vector embedding playground and inspection.
   - `/analytics` (`Analytics`): Token usage (`prompt_tokens`, `completion_tokens`), latency, and per-model telemetry.
+  - `/logs` (`Logs`): Live-tailed `litert-lm --verbose` and CLI output viewer with filtering, search, auto-scroll, and `.log` export.
   - `/settings` (`Settings`): `litert-lm` CLI installation status, `uv`/Python runtime path, server port, and Hugging Face token settings.
 - **Spacing**: `0.25rem` base unit (`--spacing`); responsive `@container/main` container queries for card grids and tables.
 

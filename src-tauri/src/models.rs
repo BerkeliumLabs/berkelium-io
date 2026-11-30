@@ -9,10 +9,11 @@ use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::litert::resolve_litert_bin;
+use crate::logs::LogSource;
 use crate::process::{hidden_tokio_command, CommandRunner, TokioCommandRunner};
 use crate::secrets::{get_hf_token, redact_secret};
 use crate::state::{
-    ActiveModelJobHandle, AppState, EngineLifecycleState, LogEntry, ModelJobKind, ModelJobState,
+    ActiveModelJobHandle, AppState, EngineLifecycleState, ModelJobKind, ModelJobState,
     ModelJobStatus,
 };
 
@@ -706,12 +707,11 @@ fn spawn_model_transfer_job(
                 let progress_pct = extract_progress_pct(&redacted);
                 let state = app_for_logs.state::<AppState>();
                 append_job_log(&state, &job_id_for_logs, &redacted, progress_pct);
-                state.push_log(LogEntry {
-                    timestamp: chrono::Utc::now(),
-                    stream: stream_name.to_string(),
-                    level: if stream_name == "stderr" { "warn" } else { "info" }.to_string(),
-                    line: redacted.clone(),
-                });
+                let log_source = match kind {
+                    ModelJobKind::Pull => LogSource::Pull,
+                    ModelJobKind::Import => LogSource::Import,
+                };
+                state.ingest_log(&app_for_logs, log_source, stream_name, redacted.clone());
                 let _ = app_for_logs.emit(
                     EVENT_MODEL_PROGRESS,
                     ModelProgressEvent {

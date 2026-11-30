@@ -17,6 +17,7 @@ import { PagePlaceholder } from "@/components/page-placeholder"
 import { SectionCards } from "@/components/section-cards"
 import { SiteHeader } from "@/components/site-header"
 import { ModelsPage } from "@/pages/models"
+import { LogsPage } from "@/pages/logs"
 import { SettingsPage } from "@/pages/settings"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
@@ -187,6 +188,8 @@ function AppWorkspace({
               </div>
             ) : pathname === "/models" ? (
               <ModelsPage onNavigate={onNavigate} />
+            ) : pathname === "/logs" ? (
+              <LogsPage engineState={engineStatus?.state} />
             ) : pathname === "/settings" ? (
               <SettingsPage />
             ) : pathname === "/chat" && modelsState.isEmpty ? (
@@ -228,6 +231,10 @@ const pages: Record<string, { title: string; description: string }> = {
   "/analytics": {
     title: "Analytics",
     description: "Explore insights and activity across your workspace.",
+  },
+  "/logs": {
+    title: "Logs",
+    description: "Stream and inspect verbose LiteRT-LM CLI output.",
   },
   "/settings": {
     title: "Settings",

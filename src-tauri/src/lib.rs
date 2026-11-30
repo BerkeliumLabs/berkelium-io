@@ -1,6 +1,7 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod analytics;
 mod litert;
+mod logs;
 mod models;
 mod paths;
 mod prereqs;
@@ -116,6 +117,9 @@ pub fn run() {
             litert::ensure_engine_running,
             litert::get_engine_status,
             litert::restart_managed_engine,
+            logs::get_logs,
+            logs::clear_logs,
+            logs::export_logs,
             sysinfo_probe::get_system_specs,
             sysinfo_probe::get_config_limits,
             settings::get_settings,
@@ -134,6 +138,9 @@ pub fn run() {
             models::cancel_model_job,
             models::get_model_job_status,
             models::remove_model,
+            logs::get_logs,
+            logs::clear_logs,
+            logs::export_logs,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

@@ -4,11 +4,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
+use crate::logs::LogSource;
 use crate::paths::AppPaths;
 use crate::process::hidden_tokio_command;
 use crate::secrets::{get_hf_token, redact_secret};
 use crate::settings::startup_hash_from_active;
-use crate::state::{AppState, EngineLifecycleState, EngineOrigin, EngineStatus, LogEntry};
+use crate::state::{AppState, EngineLifecycleState, EngineOrigin, EngineStatus};
 
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_secs(1);
 const ENGINE_READY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -64,19 +65,9 @@ fn spawn_log_pump(
     tokio::spawn(async move {
         let mut lines = BufReader::new(reader).lines();
         while let Ok(Some(line)) = lines.next_line().await {
-            let level = if stream_name == "stderr" {
-                "warn"
-            } else {
-                "info"
-            };
             let redacted = redact_secret(&line, secret_to_redact.as_deref());
             let state = app.state::<AppState>();
-            state.push_log(LogEntry {
-                timestamp: chrono::Utc::now(),
-                stream: stream_name.to_string(),
-                level: level.to_string(),
-                line: redacted,
-            });
+            state.ingest_log(&app, LogSource::Serve, stream_name, redacted);
         }
     });
 }

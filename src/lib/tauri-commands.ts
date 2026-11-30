@@ -198,3 +198,27 @@ export async function getModelJobStatus(): Promise<ModelJobStatus> {
 export async function removeModel(modelId: string): Promise<void> {
   return invoke<void>("remove_model", { modelId })
 }
+
+export type LogLevel = "debug" | "info" | "warn" | "error"
+export type LogSource = "serve" | "pull" | "import" | "cli"
+
+export interface LogEntry {
+  seq: number
+  timestamp: string
+  stream: "stdout" | "stderr" | string
+  level: LogLevel
+  source: LogSource
+  line: string
+}
+
+export async function getLogs(): Promise<LogEntry[]> {
+  return invoke<LogEntry[]>("get_logs")
+}
+
+export async function clearLogs(): Promise<void> {
+  return invoke<void>("clear_logs")
+}
+
+export async function exportLogs(path: string, content: string): Promise<void> {
+  return invoke<void>("export_logs", { path, content })
+}

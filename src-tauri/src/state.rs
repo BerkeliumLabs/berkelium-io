@@ -1,14 +1,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use tokio::process::Child;
 
 use crate::analytics::AnalyticsStore;
+use crate::logs::{LogLevel, LogSource};
 use crate::proxy::ProxyController;
 
-const MAX_LOG_ENTRIES: usize = 5_000;
+pub const MAX_LOG_ENTRIES: usize = 5_000;
 pub const DEFAULT_INTERNAL_SERVE_PORT: u16 = 19379;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -106,11 +108,13 @@ impl Default for DuckdbStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct LogEntry {
+    pub seq: u64,
     pub timestamp: chrono::DateTime<chrono::Utc>,
     pub stream: String,
-    pub level: String,
+    pub level: LogLevel,
+    pub source: LogSource,
     pub line: String,
 }
 
@@ -175,6 +179,7 @@ pub struct AppState {
     pub analytics: Mutex<Option<Arc<AnalyticsStore>>>,
     pub duckdb_status: Mutex<DuckdbStatus>,
     pub logs: Mutex<VecDeque<LogEntry>>,
+    pub log_seq: AtomicU64,
     pub active_config: Mutex<ActiveConfig>,
     pub started_config_hash: Mutex<Option<u64>>,
     pub system_specs: Mutex<Option<crate::sysinfo_probe::SystemSpecs>>,
@@ -194,6 +199,7 @@ impl Default for AppState {
             analytics: Mutex::new(None),
             duckdb_status: Mutex::new(DuckdbStatus::default()),
             logs: Mutex::new(VecDeque::with_capacity(MAX_LOG_ENTRIES)),
+            log_seq: AtomicU64::new(1),
             active_config: Mutex::new(ActiveConfig {
                 proxy_port: 9379,
                 internal_serve_port: DEFAULT_INTERNAL_SERVE_PORT,
@@ -212,12 +218,45 @@ impl Default for AppState {
 }
 
 impl AppState {
-    pub fn push_log(&self, entry: LogEntry) {
+    /// Appends a pre-redacted log line to the bounded ring buffer, assigning a monotonic
+    /// `seq` under the buffer lock so buffer order always matches `seq` order.
+    pub fn push_log_entry(
+        &self,
+        source: LogSource,
+        stream: &str,
+        line: impl Into<String>,
+    ) -> LogEntry {
+        let line = line.into();
+        let level = crate::logs::infer_level(stream, &line);
         let mut logs = self.logs.lock().expect("log buffer lock is poisoned");
+        let seq = self.log_seq.fetch_add(1, Ordering::Relaxed);
+        let entry = LogEntry {
+            seq,
+            timestamp: chrono::Utc::now(),
+            stream: stream.to_string(),
+            level,
+            source,
+            line,
+        };
         if logs.len() == MAX_LOG_ENTRIES {
             logs.pop_front();
         }
-        logs.push_back(entry);
+        logs.push_back(entry.clone());
+        entry
+    }
+
+    /// Ingests a pre-redacted CLI log line into the ring buffer and emits `litert-log`.
+    pub fn ingest_log(
+        &self,
+        app: &tauri::AppHandle,
+        source: LogSource,
+        stream: &str,
+        line: impl Into<String>,
+    ) -> LogEntry {
+        use tauri::Emitter;
+        let entry = self.push_log_entry(source, stream, line);
+        let _ = app.emit(crate::logs::EVENT_LITERT_LOG, &entry);
+        entry
     }
 
     pub fn set_engine_status(&self, status: EngineStatus) {

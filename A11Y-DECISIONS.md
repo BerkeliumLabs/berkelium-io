@@ -37,3 +37,13 @@
 4. **Streaming Transfer Logs (`src/components/model-operation-log.tsx`)**:
    - **Choice**: Use `aria-live="off"` and `tabIndex={0}` on the monospace `<ScrollArea>` log output while keeping discrete state announcements in a standing `role="status"` region and failures in `role="alert"`.
    - **Rationale**: Prevents high-frequency CLI progress lines from flooding screen readers while keeping logs keyboard-scrollable.
+
+## `/logs` Page Pattern Choices
+
+1. **Virtualized Streaming Log Viewport (`src/components/logs-viewer.tsx`)**:
+   - **Choice**: Use `@tanstack/react-virtual` inside a keyboard-focusable (`tabIndex={0}`) `role="log"` container with `aria-live="off"`, visible `:focus-visible` ring (`--ring`), and text severity badges (`DEBUG`, `INFO`, `WARN`, `ERROR`) rather than color-only indicators.
+   - **Rationale**: Keeps DOM size bounded at 5,000 buffered entries without flooding screen readers during high-frequency `litert-lm serve --verbose` output, while preserving keyboard scrolling and SC 1.4.1 (Use of Color) compliance.
+
+2. **Auto-Scroll Pause & Jump-to-Latest (`src/components/logs-toolbar.tsx`, `src/components/logs-viewer.tsx`)**:
+   - **Choice**: Pair a `Switch` labelled `"Auto-scroll"` (static setting name, never state-flipping) with automatic pause on upward scroll and a **Jump to latest** button using instant scroll (`align: "end"`) without smooth-scroll animation.
+   - **Rationale**: Prevents unexpected scroll jumps while reading earlier lines and avoids vestibular motion triggers (`prefers-reduced-motion`).

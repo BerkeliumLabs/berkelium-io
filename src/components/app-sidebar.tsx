@@ -18,6 +18,7 @@ import {
   MessageSquareTextIcon,
   NetworkIcon,
   Settings2Icon,
+  TerminalIcon,
   WorkflowIcon,
 } from "lucide-react"
 
@@ -37,6 +38,11 @@ const data = {
       title: "Analytics",
       url: "/analytics",
       icon: <ChartNoAxesCombinedIcon />,
+    },
+    {
+      title: "Logs",
+      url: "/logs",
+      icon: <TerminalIcon />,
     },
   ],
   navSecondary: [
