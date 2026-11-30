@@ -65,3 +65,21 @@
 4. **Smart Auto-Scroll & Instant Jump (`src/components/chat-message-list.tsx`)**:
    - **Choice**: Auto-pause auto-scroll when the user scrolls >36px above bottom, show a **Scroll to bottom** button using `behavior: "instant"`, and provide a focus-accessible **Skip to latest response** control that focuses the latest assistant `<h3>` (`tabIndex={-1}`).
    - **Rationale**: Never yanks focus while typing or reading earlier turns (`guide-generative-ui.md` §2.3) and avoids smooth-scroll vestibular triggers.
+
+## `/embeddings` Page Pattern Choices
+
+1. **Mode Switcher (`Pair` / `Batch` in `src/pages/embeddings.tsx`)**:
+   - **Choice**: Use Radix `Tabs` (`tablist` / `tab` / `tabpanel`) with `tabIndex={-1}` on `TabsContent`.
+   - **Rationale**: Both `Pair` and `Batch` panels open directly with a focusable `<Textarea>`; omitting the panel tab stop prevents a redundant empty outline stop while preserving `←`/`→` tab switching (`guide-tabs-accordion.md` rule 2).
+
+2. **Pairwise Cosine Similarity Matrix (`src/components/embeddings-similarity-matrix.tsx`)**:
+   - **Choice**: Render Batch similarity scores in a native `<table>` (`<TableCaption className="sr-only">`, `<TableHead scope="col">`, `<th scope="row">`) with non-focusable numeric cells and subtle token tinting (`bg-primary/5`–`bg-primary/15`) secondary to `text-foreground` numeric text.
+   - **Rationale**: Preserves native screen-reader table row/column navigation without cluttering `Tab` order and satisfies SC 1.4.1 (Use of Color) + SC 1.4.3 contrast (`guide-tables.md`).
+
+3. **Batch Row Removal Focus Restoration (`src/components/embeddings-batch-form.tsx`)**:
+   - **Choice**: Removing a Batch input row programmatically moves focus via `requestAnimationFrame` to the previous row's `<Textarea>` (or the next row when row 1 is removed).
+   - **Rationale**: Prevents focus from dropping to `<body>` when the removed row and its delete button unmount.
+
+4. **Vector Preview Expansion & Lifecycle Announcements (`src/components/embeddings-vector-card.tsx`, `src/pages/embeddings.tsx`)**:
+   - **Choice**: Use Radix `Collapsible` (`aria-expanded`, `aria-controls`) with a keyboard-scrollable (`tabIndex={0}`) bounded container (`max-h-60 overflow-y-auto`), a standing `sr-only` `role="status"` region for discrete run transitions, and `role="alert"` for errors without redundant `aria-live`.
+   - **Rationale**: Keeps high-dimensional vector inspection keyboard-accessible without flooding screen readers (`guide-toasts-notifications.md` §0.1).

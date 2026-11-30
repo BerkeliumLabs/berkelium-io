@@ -12,11 +12,11 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { ChartAreaInteractive } from "@/components/chart-area-interactive"
 import { DataTable } from "@/components/data-table"
 import { EnvironmentBootstrapper } from "@/components/env-bootstrapper"
-import { ModelGateEmptyState } from "@/components/model-gate-empty-state"
 import { PagePlaceholder } from "@/components/page-placeholder"
 import { SectionCards } from "@/components/section-cards"
 import { SiteHeader } from "@/components/site-header"
 import { ChatPage } from "@/pages/chat"
+import { EmbeddingsPage } from "@/pages/embeddings"
 import { ModelsPage } from "@/pages/models"
 import { LogsPage } from "@/pages/logs"
 import { SettingsPage } from "@/pages/settings"
@@ -195,13 +195,8 @@ function AppWorkspace({
               <SettingsPage />
             ) : pathname === "/chat" ? (
               <ChatPage onNavigate={onNavigate} />
-            ) : pathname === "/embeddings" && modelsState.isEmpty ? (
-              <ModelGateEmptyState
-                title="Install an embedding model to start"
-                description="No local LiteRT-LM models were found. Pull an embedding-capable model such as EmbeddingGemma 2 before generating vectors."
-                recommendedModelId="litert-community/embeddinggemma-2-740m-litert-lm"
-                onNavigateModels={() => onNavigate("/models")}
-              />
+            ) : pathname === "/embeddings" ? (
+              <EmbeddingsPage onNavigate={onNavigate} />
             ) : (
               <PagePlaceholder
                 title={page.title}

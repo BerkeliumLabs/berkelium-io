@@ -1445,4 +1445,153 @@ mod tests {
         upstream_handle.abort();
         store.shutdown(Duration::from_secs(2));
     }
+
+    #[tokio::test]
+    async fn records_internal_embeddings_telemetry_and_usage() {
+        use axum::extract::Request as AxumRequest;
+
+        let stub = Router::new().route(
+            "/v1/embeddings",
+            post(|req: AxumRequest| async move {
+                let has_internal_header = req.headers().get("x-berkelium-client").is_some();
+                assert!(
+                    !has_internal_header,
+                    "X-Berkelium-Client must be stripped before forwarding upstream"
+                );
+                let body_bytes = axum::body::to_bytes(req.into_body(), 1024 * 64)
+                    .await
+                    .unwrap();
+                let payload: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap();
+                let include_usage = payload
+                    .get("input")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| arr.len() > 1)
+                    .unwrap_or(false);
+
+                if include_usage {
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({
+                            "object": "list",
+                            "data": [
+                                { "object": "embedding", "embedding": [0.1, 0.2], "index": 0 },
+                                { "object": "embedding", "embedding": [0.3, 0.4], "index": 1 }
+                            ],
+                            "model": "embeddinggemma-2-740m",
+                            "usage": {
+                                "prompt_tokens": 11,
+                                "total_tokens": 11
+                            }
+                        })),
+                    )
+                } else {
+                    (
+                        StatusCode::OK,
+                        axum::Json(json!({
+                            "object": "list",
+                            "data": [
+                                { "object": "embedding", "embedding": [0.5, 0.6], "index": 0 }
+                            ],
+                            "model": "embeddinggemma-2-740m"
+                        })),
+                    )
+                }
+            }),
+        );
+
+        let (upstream_port, upstream_handle) = spawn_stub_upstream(stub).await;
+        let store = Arc::new(AnalyticsStore::open_in_memory().unwrap());
+        let controller = ProxyController::new(upstream_port);
+        controller.start(0, Some(Arc::clone(&store)), None).unwrap();
+        let proxy_port = controller.status().port;
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let resp_with_usage = client
+            .post(format!("http://127.0.0.1:{proxy_port}/v1/embeddings"))
+            .header("X-Berkelium-Client", "internal")
+            .json(&json!({
+                "model": "embeddinggemma-2-740m",
+                "input": ["alpha", "beta"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp_with_usage.status(), 200);
+        let _ = resp_with_usage.bytes().await.unwrap();
+
+        let resp_no_usage = client
+            .post(format!("http://127.0.0.1:{proxy_port}/v1/embeddings"))
+            .header("X-Berkelium-Client", "internal")
+            .json(&json!({
+                "model": "embeddinggemma-2-740m",
+                "input": ["gamma"]
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp_no_usage.status(), 200);
+        let _ = resp_no_usage.bytes().await.unwrap();
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(store.flush(Duration::from_secs(2)));
+
+        {
+            let conn = store.read_connection().lock().unwrap();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT endpoint, model, status_code, prompt_tokens, completion_tokens, total_tokens, is_streaming, client_type
+                     FROM request_telemetry
+                     ORDER BY total_tokens DESC",
+                )
+                .unwrap();
+            let rows: Vec<(String, Option<String>, i32, i64, i64, i64, bool, String)> = stmt
+                .query_map([], |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                        r.get(7)?,
+                    ))
+                })
+                .unwrap()
+                .map(|r| r.unwrap())
+                .collect();
+
+            assert_eq!(rows.len(), 2);
+            assert_eq!(
+                rows[0],
+                (
+                    "/v1/embeddings".to_string(),
+                    Some("embeddinggemma-2-740m".to_string()),
+                    200,
+                    11,
+                    0,
+                    11,
+                    false,
+                    "internal".to_string()
+                )
+            );
+            assert_eq!(
+                rows[1],
+                (
+                    "/v1/embeddings".to_string(),
+                    Some("embeddinggemma-2-740m".to_string()),
+                    200,
+                    0,
+                    0,
+                    0,
+                    false,
+                    "internal".to_string()
+                )
+            );
+        }
+
+        controller.shutdown();
+        upstream_handle.abort();
+        store.shutdown(Duration::from_secs(2));
+    }
 }
