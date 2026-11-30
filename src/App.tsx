@@ -7,15 +7,13 @@ import {
   Loader2Icon,
   RotateCcwIcon,
 } from "lucide-react"
-import dashboardData from "@/app/dashboard/data.json"
 import { AppSidebar } from "@/components/app-sidebar"
-import { ChartAreaInteractive } from "@/components/chart-area-interactive"
-import { DataTable } from "@/components/data-table"
 import { EnvironmentBootstrapper } from "@/components/env-bootstrapper"
 import { PagePlaceholder } from "@/components/page-placeholder"
-import { SectionCards } from "@/components/section-cards"
 import { SiteHeader } from "@/components/site-header"
+import { AnalyticsPage } from "@/pages/analytics"
 import { ChatPage } from "@/pages/chat"
+import { DashboardPage } from "@/pages/dashboard"
 import { EmbeddingsPage } from "@/pages/embeddings"
 import { ModelsPage } from "@/pages/models"
 import { LogsPage } from "@/pages/logs"
@@ -180,13 +178,9 @@ function AppWorkspace({
             )}
 
             {pathname === "/" || !pages[pathname] ? (
-              <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6">
-                <SectionCards />
-                <div className="px-4 lg:px-6">
-                  <ChartAreaInteractive />
-                </div>
-                <DataTable data={dashboardData} />
-              </div>
+              <DashboardPage onNavigate={onNavigate} />
+            ) : pathname === "/analytics" ? (
+              <AnalyticsPage onNavigate={onNavigate} />
             ) : pathname === "/models" ? (
               <ModelsPage onNavigate={onNavigate} />
             ) : pathname === "/logs" ? (

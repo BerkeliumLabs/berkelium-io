@@ -122,6 +122,7 @@ pub fn run() {
             logs::export_logs,
             sysinfo_probe::get_system_specs,
             sysinfo_probe::get_config_limits,
+            sysinfo_probe::get_runtime_metrics,
             settings::get_settings,
             settings::save_settings,
             settings::check_port_available,

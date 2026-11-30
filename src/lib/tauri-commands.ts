@@ -222,3 +222,115 @@ export async function clearLogs(): Promise<void> {
 export async function exportLogs(path: string, content: string): Promise<void> {
   return invoke<void>("export_logs", { path, content })
 }
+
+export type ProxyLifecycleState = "Stopped" | "Running" | "Error"
+
+export interface ProxyStatus {
+  state: ProxyLifecycleState
+  port: number
+  error: string | null
+}
+
+export type DuckdbLifecycleState = "Uninitialized" | "Ready" | "Error"
+
+export interface DuckdbStatus {
+  state: DuckdbLifecycleState
+  path: string | null
+  error: string | null
+}
+
+export interface RuntimeMetrics {
+  timestamp: string
+  engine: EngineStatus
+  proxy: ProxyStatus
+  duckdb: DuckdbStatus
+  active_model: string | null
+  system_cpu_pct: number
+  system_ram_used_bytes: number
+  system_ram_total_bytes: number
+  process_cpu_pct: number | null
+  process_ram_bytes: number | null
+  gpu_util_pct: number | null
+  gpu_vram_used_bytes: number | null
+  gpu_vram_total_bytes: number | null
+  npu_active: boolean | null
+}
+
+export async function getRuntimeMetrics(): Promise<RuntimeMetrics> {
+  return invoke<RuntimeMetrics>("get_runtime_metrics")
+}
+
+export interface AnalyticsFilters {
+  start_date: string | null
+  end_date: string | null
+  model: string | null
+  endpoint: string | null
+}
+
+export interface AnalyticsTotals {
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  avg_latency_ms: number
+  error_rate: number
+}
+
+export interface AnalyticsBucket {
+  bucket_start: string
+  requests: number
+  prompt_tokens: number
+  completion_tokens: number
+  avg_latency_ms: number
+}
+
+export interface LatencyPercentiles {
+  p50_ms: number
+  p95_ms: number
+}
+
+export interface LatencyHistogramBucket {
+  label: string
+  min_ms: number
+  max_ms: number | null
+  count: number
+}
+
+export interface RequestTelemetry {
+  id: string
+  timestamp: string
+  endpoint: string
+  model: string | null
+  status_code: number
+  latency_ms: number
+  ttft_ms: number | null
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  is_streaming: boolean
+  client_type: string
+  error_message: string | null
+}
+
+export interface AnalyticsResult {
+  totals: AnalyticsTotals
+  buckets: AnalyticsBucket[]
+  rows: RequestTelemetry[]
+  total_rows: number
+  latency_percentiles: LatencyPercentiles
+  latency_histogram: LatencyHistogramBucket[]
+  available_models: string[]
+  available_endpoints: string[]
+}
+
+export async function getAnalytics(
+  filters: AnalyticsFilters,
+  page: number,
+  pageSize: number
+): Promise<AnalyticsResult> {
+  return invoke<AnalyticsResult>("get_analytics", {
+    filters,
+    page,
+    pageSize,
+  })
+}

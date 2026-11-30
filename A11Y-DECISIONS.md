@@ -83,3 +83,17 @@
 4. **Vector Preview Expansion & Lifecycle Announcements (`src/components/embeddings-vector-card.tsx`, `src/pages/embeddings.tsx`)**:
    - **Choice**: Use Radix `Collapsible` (`aria-expanded`, `aria-controls`) with a keyboard-scrollable (`tabIndex={0}`) bounded container (`max-h-60 overflow-y-auto`), a standing `sr-only` `role="status"` region for discrete run transitions, and `role="alert"` for errors without redundant `aria-live`.
    - **Rationale**: Keeps high-dimensional vector inspection keyboard-accessible without flooding screen readers (`guide-toasts-notifications.md` §0.1).
+
+## `/` Dashboard & `/analytics` Page Pattern Choices
+
+1. **Live 2.5s Resource Telemetry (`src/components/dashboard/resource-metrics-cards.tsx`, `src/components/dashboard/resource-history-chart.tsx`)**:
+   - **Choice**: Omit `aria-live` from the 2.5s polling cards and chart (`isAnimationActive={false}`), using `role="alert"` only for discrete service/DuckDB error states.
+   - **Rationale**: Prevents screen-reader announcement flooding every 2.5 seconds and eliminates continuous chart motion triggers (`prefers-reduced-motion`).
+
+2. **Recharts Visualizations (`src/components/dashboard/resource-history-chart.tsx`, `src/components/analytics/analytics-charts.tsx`)**:
+   - **Choice**: Wrap each chart in `<figure aria-labelledby="...">` with an `sr-only` `<figcaption>` summarizing the latest values/totals and percentiles.
+   - **Rationale**: Ensures non-visual users receive the quantitative summary without traversing raw SVG nodes.
+
+3. **Request History Table & Pagination (`src/components/analytics/request-history-table.tsx`)**:
+   - **Choice**: Render telemetry rows in a native `<table>` (`<TableCaption className="sr-only">`, `<TableHead scope="col">`, `<th scope="row">`) with `role="status"` on the page indicator and `aria-label` on Previous/Next buttons.
+   - **Rationale**: Preserves native table cell/header navigation without focusable non-interactive cells (`guide-tables.md`).

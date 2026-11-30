@@ -1,12 +1,12 @@
 # A11y Verification Report
 
 ## 📌 Validation Context
-- **Feature/Epic:** Phase 6 — Chat Playground with Shadcn AI Elements (`006-phase-6-chat`)
+- **Feature/Epic:** Phase 8 — Dashboard & Analytics UI (`008-phase-8-dashboard`)
 - **Test Date:** 2026-11-30
-- **Covers interface as of:** `tauri-app` working tree (`src/pages/chat.tsx`, `src/components/chat-header.tsx`, `src/components/chat-parameters-popover.tsx`, `src/components/chat-message-list.tsx`, `src/components/chat-message-item.tsx`, `src/components/chat-markdown.tsx`, `src/components/chat-composer.tsx`, `src/components/ui/{message,bubble,message-scroller,input-group,code-block,trace}.tsx`, `src/App.tsx`)
+- **Covers interface as of:** `tauri-app` working tree (`src/pages/dashboard.tsx`, `src/pages/analytics.tsx`, `src/components/dashboard/*`, `src/components/analytics/*`, `src/App.tsx`)
 - **Standard version:** 2.5.0
 - **Compliance Status:** ⚠️ CONDITIONAL (Headless implementation; live Tauri WebView / AT walkthrough pending)
-- **Verification Independence:** fresh-context — *Phase 6 `/chat` components reviewed by an unprimed subagent against WCAG 2.2 AA, `A11Y-DECISIONS.md`, and `DESIGN.md` tokens*
+- **Verification Independence:** pending — *Fresh-context subagent review to be run during `/verify`*
 - **Static gate (`verify-a11y.py`):** Run after `REPORT.md` update (`buddhi scripts verify-a11y --src src`) — 2026-11-30
 
 ## 1. Technical Verification (Automated & Semantics)
@@ -23,7 +23,7 @@
 - [ ] **Screen Reader Test:** Not verified — no screen reader + browser pair run in this headless session.
   - Pair(s) used: Pending (NVDA + Firefox or Narrator + Edge on Windows)
   - Who ran it and when: Pending
-  - Scenarios run: `guide-generative-ui` (`ChatMessageList` `role="log" aria-live="off"`, `aria-busy`, standing `role="status"` lifecycle announcements, disambiguated `Copy message N` / `Regenerate response N`), `guide-tooltips-popovers` (`ChatParametersPopover`), `guide-tabs-accordion` (`TraceCollapsible`), `guide-form-controls` (`temperature` / `max_tokens` `Slider` + `<Input type="number">` pairs), `guide-toasts-notifications` (`sonner` + `role="alert"` error turns)
+  - Scenarios run: `guide-tables` (`RequestHistoryTable` native `<table>` with `<TableCaption className="sr-only">`, `<TableHead scope="col">`, `<th scope="row">`), `guide-forms` (`AnalyticsFiltersBar` explicit `<Label>`s & date range `Popover`/`Calendar`), `guide-toasts-notifications` (`role="status"` pagination & `role="alert"` DuckDB/runtime errors), `guide-generative-ui` (Phase 6 `/chat`)
 - [x] **Voice Control:** Verified by code-read against visible labels — all buttons (**Send**, **Stop generating**, **Parameters**, **New Chat**, **Copy**, **Regenerate**, **Retry**, **Scroll to bottom**) preserve Label-in-Name (SC 2.5.3).
 - [x] **Interactive states inventoried:**
   - `ChatPage`: empty-model / embedding-only gate (`ModelGateEmptyState`), proxy error alert (`role="alert"`), ready workspace.

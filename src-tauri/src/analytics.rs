@@ -41,12 +41,30 @@ pub struct AnalyticsBucket {
     pub avg_latency_ms: f64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct LatencyPercentiles {
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LatencyHistogramBucket {
+    pub label: String,
+    pub min_ms: f64,
+    pub max_ms: Option<f64>,
+    pub count: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalyticsResult {
     pub totals: AnalyticsTotals,
     pub buckets: Vec<AnalyticsBucket>,
     pub rows: Vec<RequestTelemetry>,
     pub total_rows: i64,
+    pub latency_percentiles: LatencyPercentiles,
+    pub latency_histogram: Vec<LatencyHistogramBucket>,
+    pub available_models: Vec<String>,
+    pub available_endpoints: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -181,6 +199,27 @@ impl AnalyticsStore {
         let conn = self.read_conn.lock().expect("read conn lock poisoned");
         query_analytics_with_conn(&conn, filters, page, page_size)
     }
+
+    pub fn latest_model(&self) -> Result<Option<String>, String> {
+        let conn = self.read_conn.lock().expect("read conn lock poisoned");
+        let mut stmt = conn
+            .prepare(
+                "SELECT model FROM request_telemetry
+                 WHERE model IS NOT NULL AND TRIM(model) != ''
+                 ORDER BY timestamp DESC
+                 LIMIT 1",
+            )
+            .map_err(|e| format!("prepare latest model query failed: {e}"))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| format!("latest model query failed: {e}"))?;
+        match rows.next().map_err(|e| format!("latest model row failed: {e}"))? {
+            Some(row) => row
+                .get::<_, Option<String>>(0)
+                .map_err(|e| format!("latest model decode failed: {e}")),
+            None => Ok(None),
+        }
+    }
 }
 
 fn normalize_bound(raw: &str, is_end: bool) -> String {
@@ -251,28 +290,55 @@ pub fn query_analytics_with_conn(
 ) -> Result<AnalyticsResult, String> {
     let (where_sql, base_params) = build_where_clause(filters);
 
-    let totals_sql = format!(
+    let summary_sql = format!(
         "SELECT
             COUNT(*),
             COALESCE(SUM(prompt_tokens), 0),
             COALESCE(SUM(completion_tokens), 0),
             COALESCE(SUM(total_tokens), 0),
             COALESCE(AVG(latency_ms), 0.0),
-            COALESCE(AVG(CASE WHEN status_code >= 400 THEN 1.0 ELSE 0.0 END), 0.0)
+            COALESCE(AVG(CASE WHEN status_code >= 400 THEN 1.0 ELSE 0.0 END), 0.0),
+            COALESCE(approx_quantile(latency_ms, 0.50), 0.0),
+            COALESCE(approx_quantile(latency_ms, 0.95), 0.0),
+            COALESCE(SUM(CASE WHEN latency_ms < 100.0 THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN latency_ms >= 100.0 AND latency_ms < 500.0 THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN latency_ms >= 500.0 AND latency_ms < 1000.0 THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN latency_ms >= 1000.0 AND latency_ms < 3000.0 THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN latency_ms >= 3000.0 AND latency_ms < 10000.0 THEN 1 ELSE 0 END), 0),
+            COALESCE(SUM(CASE WHEN latency_ms >= 10000.0 THEN 1 ELSE 0 END), 0)
          FROM request_telemetry {where_sql}"
     );
-    let totals = conn
-        .query_row(&totals_sql, params_from_iter(base_params.iter()), |r| {
-            Ok(AnalyticsTotals {
+    let (totals, latency_percentiles, latency_histogram) = conn
+        .query_row(&summary_sql, params_from_iter(base_params.iter()), |r| {
+            let totals = AnalyticsTotals {
                 requests: r.get(0)?,
                 prompt_tokens: r.get(1)?,
                 completion_tokens: r.get(2)?,
                 total_tokens: r.get(3)?,
                 avg_latency_ms: r.get(4)?,
                 error_rate: r.get(5)?,
-            })
+            };
+            let percentiles = LatencyPercentiles {
+                p50_ms: r.get(6)?,
+                p95_ms: r.get(7)?,
+            };
+            let counts = [
+                r.get::<_, i64>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, i64>(10)?,
+                r.get::<_, i64>(11)?,
+                r.get::<_, i64>(12)?,
+                r.get::<_, i64>(13)?,
+            ];
+            let mut histogram = empty_latency_histogram();
+            for (bucket, count) in histogram.iter_mut().zip(counts) {
+                bucket.count = count;
+            }
+            Ok((totals, percentiles, histogram))
         })
-        .map_err(|e| format!("analytics totals query failed: {e}"))?;
+        .map_err(|e| format!("analytics summary query failed: {e}"))?;
+
+    let (available_models, available_endpoints) = query_filter_options(conn)?;
 
     let total_rows = totals.requests;
     if total_rows == 0 {
@@ -281,6 +347,10 @@ pub fn query_analytics_with_conn(
             buckets: Vec::new(),
             rows: Vec::new(),
             total_rows: 0,
+            latency_percentiles: LatencyPercentiles::default(),
+            latency_histogram: empty_latency_histogram(),
+            available_models,
+            available_endpoints,
         });
     }
 
@@ -383,7 +453,77 @@ pub fn query_analytics_with_conn(
         buckets,
         rows,
         total_rows,
+        latency_percentiles,
+        latency_histogram,
+        available_models,
+        available_endpoints,
     })
+}
+
+fn empty_latency_histogram() -> Vec<LatencyHistogramBucket> {
+    vec![
+        LatencyHistogramBucket {
+            label: "<100ms".to_string(),
+            min_ms: 0.0,
+            max_ms: Some(100.0),
+            count: 0,
+        },
+        LatencyHistogramBucket {
+            label: "100-500ms".to_string(),
+            min_ms: 100.0,
+            max_ms: Some(500.0),
+            count: 0,
+        },
+        LatencyHistogramBucket {
+            label: "500ms-1s".to_string(),
+            min_ms: 500.0,
+            max_ms: Some(1000.0),
+            count: 0,
+        },
+        LatencyHistogramBucket {
+            label: "1-3s".to_string(),
+            min_ms: 1000.0,
+            max_ms: Some(3000.0),
+            count: 0,
+        },
+        LatencyHistogramBucket {
+            label: "3-10s".to_string(),
+            min_ms: 3000.0,
+            max_ms: Some(10000.0),
+            count: 0,
+        },
+        LatencyHistogramBucket {
+            label: ">10s".to_string(),
+            min_ms: 10000.0,
+            max_ms: None,
+            count: 0,
+        },
+    ]
+}
+
+fn query_filter_options(conn: &Connection) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut stmt = conn
+        .prepare("SELECT DISTINCT model, endpoint FROM request_telemetry")
+        .map_err(|e| format!("prepare filter options query failed: {e}"))?;
+    let iter = stmt
+        .query_map([], |r| {
+            Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|e| format!("filter options query failed: {e}"))?;
+
+    let mut models = std::collections::BTreeSet::new();
+    let mut endpoints = std::collections::BTreeSet::new();
+    for item in iter {
+        let (m, ep) = item.map_err(|e| format!("filter option decode failed: {e}"))?;
+        if let Some(m) = m.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            models.insert(m);
+        }
+        if let Some(ep) = ep.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+            endpoints.insert(ep);
+        }
+    }
+
+    Ok((models.into_iter().collect(), endpoints.into_iter().collect()))
 }
 
 #[tauri::command]
@@ -404,6 +544,10 @@ pub async fn get_analytics(
             buckets: Vec::new(),
             rows: Vec::new(),
             total_rows: 0,
+            latency_percentiles: LatencyPercentiles::default(),
+            latency_histogram: empty_latency_histogram(),
+            available_models: Vec::new(),
+            available_endpoints: Vec::new(),
         });
     };
 
@@ -751,6 +895,71 @@ mod tests {
         assert!(
             elapsed < Duration::from_millis(500),
             "100k-row get_analytics took {elapsed:?} (limit 500ms)"
+        );
+
+        store.shutdown(Duration::from_secs(2));
+    }
+
+    #[test]
+    fn get_analytics_computes_percentiles_histogram_and_latest_model() {
+        let store = AnalyticsStore::open_in_memory().unwrap();
+        let latencies = [50.0, 200.0, 750.0, 1500.0, 5000.0, 12000.0];
+        for (idx, lat) in latencies.iter().enumerate() {
+            let model = if idx == 5 { "gemma-4-E2B-it" } else { "qwen-2.5" };
+            store.record(RequestTelemetry {
+                id: format!("lat-{idx}"),
+                timestamp: DateTime::parse_from_rfc3339("2026-11-30T10:00:00Z")
+                    .unwrap()
+                    .with_timezone(&Utc)
+                    + chrono::Duration::seconds(idx as i64),
+                endpoint: "/v1/chat/completions".to_string(),
+                model: Some(model.to_string()),
+                status_code: 200,
+                latency_ms: *lat,
+                ttft_ms: Some(20.0),
+                prompt_tokens: 10,
+                completion_tokens: 20,
+                total_tokens: 30,
+                is_streaming: false,
+                client_type: "external".to_string(),
+                error_message: None,
+            });
+        }
+        assert!(store.flush(Duration::from_secs(2)));
+
+        let res = store
+            .query_analytics(
+                &AnalyticsFilters {
+                    start_date: None,
+                    end_date: None,
+                    model: None,
+                    endpoint: None,
+                },
+                1,
+                10,
+            )
+            .unwrap();
+
+        assert_eq!(res.latency_histogram.len(), 6);
+        assert_eq!(res.latency_histogram[0].count, 1); // <100ms
+        assert_eq!(res.latency_histogram[1].count, 1); // 100-500ms
+        assert_eq!(res.latency_histogram[2].count, 1); // 500ms-1s
+        assert_eq!(res.latency_histogram[3].count, 1); // 1-3s
+        assert_eq!(res.latency_histogram[4].count, 1); // 3-10s
+        assert_eq!(res.latency_histogram[5].count, 1); // >10s
+        assert!(res.latency_percentiles.p50_ms >= 750.0);
+        assert!(res.latency_percentiles.p95_ms >= 5000.0);
+        assert_eq!(
+            res.available_models,
+            vec!["gemma-4-E2B-it".to_string(), "qwen-2.5".to_string()]
+        );
+        assert_eq!(
+            res.available_endpoints,
+            vec!["/v1/chat/completions".to_string()]
+        );
+        assert_eq!(
+            store.latest_model().unwrap().as_deref(),
+            Some("gemma-4-E2B-it")
         );
 
         store.shutdown(Duration::from_secs(2));

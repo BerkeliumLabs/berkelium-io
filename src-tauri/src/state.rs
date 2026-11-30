@@ -41,7 +41,7 @@ pub enum EngineOrigin {
     External,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EngineStatus {
     pub state: EngineLifecycleState,
     pub origin: EngineOrigin,
@@ -67,7 +67,7 @@ pub enum ProxyLifecycleState {
     Error,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProxyStatus {
     pub state: ProxyLifecycleState,
     pub port: u16,
@@ -91,7 +91,7 @@ pub enum DuckdbLifecycleState {
     Error,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DuckdbStatus {
     pub state: DuckdbLifecycleState,
     pub path: Option<String>,
@@ -183,6 +183,7 @@ pub struct AppState {
     pub active_config: Mutex<ActiveConfig>,
     pub started_config_hash: Mutex<Option<u64>>,
     pub system_specs: Mutex<Option<crate::sysinfo_probe::SystemSpecs>>,
+    pub runtime_sysinfo: Mutex<sysinfo::System>,
     pub session_hf_token: Mutex<Option<String>>,
     pub install_lock: tokio::sync::Mutex<()>,
     pub resolved_tools: Mutex<HashMap<String, PathBuf>>,
@@ -208,6 +209,11 @@ impl Default for AppState {
             }),
             started_config_hash: Mutex::new(None),
             system_specs: Mutex::new(None),
+            runtime_sysinfo: Mutex::new(sysinfo::System::new_with_specifics(
+                sysinfo::RefreshKind::nothing()
+                    .with_cpu(sysinfo::CpuRefreshKind::nothing().with_cpu_usage())
+                    .with_memory(sysinfo::MemoryRefreshKind::everything()),
+            )),
             session_hf_token: Mutex::new(None),
             install_lock: tokio::sync::Mutex::new(()),
             resolved_tools: Mutex::new(HashMap::new()),

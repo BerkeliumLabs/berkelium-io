@@ -6,7 +6,9 @@ use sysinfo::System;
 use tauri::State;
 
 use crate::process::{CommandRunner, TokioCommandRunner};
-use crate::state::AppState;
+use crate::state::{
+    AppState, DuckdbStatus, EngineLifecycleState, EngineStatus, ProxyStatus,
+};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -403,6 +405,157 @@ pub async fn get_config_limits(
     Ok(compute_config_limits(&specs))
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RuntimeMetrics {
+    pub timestamp: String,
+    pub engine: EngineStatus,
+    pub proxy: ProxyStatus,
+    pub duckdb: DuckdbStatus,
+    pub active_model: Option<String>,
+    pub system_cpu_pct: f32,
+    pub system_ram_used_bytes: u64,
+    pub system_ram_total_bytes: u64,
+    pub process_cpu_pct: Option<f32>,
+    pub process_ram_bytes: Option<u64>,
+    pub gpu_util_pct: Option<f32>,
+    pub gpu_vram_used_bytes: Option<u64>,
+    pub gpu_vram_total_bytes: Option<u64>,
+    pub npu_active: Option<bool>,
+}
+
+pub fn is_litert_process_name_or_cmd(name: &str, cmd_args: &[String]) -> bool {
+    let lower_name = name.to_ascii_lowercase();
+    if lower_name.contains("litert-lm") || lower_name.contains("litert_lm") {
+        return true;
+    }
+    let joined = cmd_args.join(" ").to_ascii_lowercase();
+    joined.contains("litert-lm") && joined.contains("serve")
+}
+
+pub fn collect_runtime_metrics(
+    sys: &mut System,
+    managed_pid: Option<u32>,
+    engine: EngineStatus,
+    proxy: ProxyStatus,
+    duckdb: DuckdbStatus,
+    active_model: Option<String>,
+    gpu_vram_total_bytes: Option<u64>,
+) -> RuntimeMetrics {
+    sys.refresh_cpu_usage();
+    sys.refresh_memory();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::All,
+        true,
+        sysinfo::ProcessRefreshKind::nothing()
+            .with_cpu()
+            .with_memory(),
+    );
+
+    let system_cpu_pct = sys.global_cpu_usage().clamp(0.0, 100.0);
+    let system_ram_total_bytes = sys.total_memory();
+    let system_ram_used_bytes = sys.used_memory().min(system_ram_total_bytes);
+    let logical_cores = sys.cpus().len().max(1) as f32;
+
+    let proc_ref = managed_pid
+        .and_then(|pid| sys.process(sysinfo::Pid::from_u32(pid)))
+        .or_else(|| {
+            if engine.state == EngineLifecycleState::AttachedExternal
+                || engine.state == EngineLifecycleState::Running
+            {
+                sys.processes().values().find(|p| {
+                    let name = p.name().to_string_lossy();
+                    let args: Vec<String> = p
+                        .cmd()
+                        .iter()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .collect();
+                    is_litert_process_name_or_cmd(&name, &args)
+                })
+            } else {
+                None
+            }
+        });
+
+    let (process_cpu_pct, process_ram_bytes) = match proc_ref {
+        Some(p) => (
+            Some((p.cpu_usage() / logical_cores).clamp(0.0, 100.0)),
+            Some(p.memory()),
+        ),
+        None => (None, None),
+    };
+
+    RuntimeMetrics {
+        timestamp: chrono::Utc::now().to_rfc3339(),
+        engine,
+        proxy,
+        duckdb,
+        active_model,
+        system_cpu_pct,
+        system_ram_used_bytes,
+        system_ram_total_bytes,
+        process_cpu_pct,
+        process_ram_bytes,
+        gpu_util_pct: None,
+        gpu_vram_used_bytes: None,
+        gpu_vram_total_bytes,
+        npu_active: None,
+    }
+}
+
+#[tauri::command]
+pub async fn get_runtime_metrics(state: State<'_, AppState>) -> Result<RuntimeMetrics, String> {
+    let engine = state
+        .engine_status
+        .lock()
+        .expect("engine status lock poisoned")
+        .clone();
+    let proxy = state.proxy.status();
+    let duckdb = state
+        .duckdb_status
+        .lock()
+        .expect("duckdb status lock poisoned")
+        .clone();
+    let managed_pid = state
+        .engine_child
+        .lock()
+        .expect("engine child lock poisoned")
+        .as_ref()
+        .and_then(|c| c.id());
+    let gpu_vram_total_bytes = state
+        .system_specs
+        .lock()
+        .expect("system specs lock poisoned")
+        .as_ref()
+        .and_then(|s| s.gpu_vram_bytes);
+    let analytics_store = state
+        .analytics
+        .lock()
+        .expect("analytics lock poisoned")
+        .clone();
+
+    let active_model = match analytics_store {
+        Some(store) => tokio::task::spawn_blocking(move || store.latest_model().ok().flatten())
+            .await
+            .ok()
+            .flatten(),
+        None => None,
+    };
+
+    let mut sys = state
+        .runtime_sysinfo
+        .lock()
+        .expect("runtime sysinfo lock poisoned");
+    Ok(collect_runtime_metrics(
+        &mut sys,
+        managed_pid,
+        engine,
+        proxy,
+        duckdb,
+        active_model,
+        gpu_vram_total_bytes,
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -490,5 +643,50 @@ mod tests {
         assert_eq!(limits_32g.backends, vec!["cpu", "gpu", "npu"]);
         assert_eq!(limits_32g.per_backend["gpu"].max_num_tokens, 4_096);
         assert_eq!(limits_32g.per_backend["cpu"].max_num_tokens, 32_768);
+    }
+
+    #[test]
+    fn litert_process_matcher_identifies_binary_and_uv_serve() {
+        assert!(is_litert_process_name_or_cmd("litert-lm.exe", &[]));
+        assert!(is_litert_process_name_or_cmd(
+            "python.exe",
+            &[
+                "python.exe".to_string(),
+                "-m".to_string(),
+                "litert-lm".to_string(),
+                "serve".to_string(),
+            ]
+        ));
+        assert!(!is_litert_process_name_or_cmd(
+            "python.exe",
+            &["python.exe".to_string(), "app.py".to_string()]
+        ));
+    }
+
+    #[test]
+    fn runtime_metrics_serializes_none_safe_accelerators() {
+        let mut sys = System::new_with_specifics(
+            sysinfo::RefreshKind::nothing()
+                .with_cpu(sysinfo::CpuRefreshKind::nothing().with_cpu_usage())
+                .with_memory(sysinfo::MemoryRefreshKind::everything()),
+        );
+        let metrics = collect_runtime_metrics(
+            &mut sys,
+            None,
+            EngineStatus::default(),
+            ProxyStatus::default(),
+            DuckdbStatus::default(),
+            Some("gemma-4-E2B-it".to_string()),
+            Some(8 * GIB),
+        );
+        assert_eq!(metrics.active_model.as_deref(), Some("gemma-4-E2B-it"));
+        assert!(metrics.process_cpu_pct.is_none());
+        assert!(metrics.process_ram_bytes.is_none());
+        assert!(metrics.gpu_util_pct.is_none());
+        assert_eq!(metrics.gpu_vram_total_bytes, Some(8 * GIB));
+        assert!(metrics.npu_active.is_none());
+
+        let json = serde_json::to_string(&metrics).expect("RuntimeMetrics must serialize");
+        assert!(json.contains("\"active_model\":\"gemma-4-E2B-it\""));
     }
 }
