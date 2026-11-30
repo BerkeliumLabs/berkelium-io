@@ -1,1 +1,0 @@
-"""OpenAI-compatible Pydantic schemas."""
