@@ -134,6 +134,7 @@ pub fn run() {
             proxy::restart_proxy,
             analytics::get_analytics,
             models::list_models,
+            models::list_hf_repo_files,
             models::pull_model,
             models::import_model,
             models::cancel_model_job,

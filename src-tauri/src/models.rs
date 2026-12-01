@@ -20,6 +20,7 @@ use crate::state::{
 const LIST_TIMEOUT: Duration = Duration::from_secs(15);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(30);
 const API_MODELS_TIMEOUT: Duration = Duration::from_secs(2);
+const HF_API_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_JOB_LOG_LINES: usize = 500;
 
 pub const EVENT_MODEL_PROGRESS: &str = "model:progress";
@@ -75,6 +76,16 @@ struct ApiModelsResponse {
 #[derive(Debug, Deserialize)]
 struct ApiModelEntry {
     id: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct HfModelSibling {
+    rfilename: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct HfModelResponse {
+    siblings: Option<Vec<HfModelSibling>>,
 }
 
 /// Classifies a model's primary capability from its identifier or name.
@@ -433,6 +444,81 @@ pub fn detect_hf_auth_error(text: &str) -> bool {
         || lower.contains("hf_token")
 }
 
+pub fn filter_litertlm_filenames<'a>(names: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut files: Vec<String> = names
+        .into_iter()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.to_ascii_lowercase().ends_with(".litertlm"))
+        .map(ToOwned::to_owned)
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+enum HfRepoLookupError {
+    Status(String),
+    Transport,
+}
+
+async fn fetch_hf_litertlm_files(
+    repo_id: &str,
+    hf_token: Option<&str>,
+) -> Result<Vec<String>, HfRepoLookupError> {
+    let client = reqwest::Client::builder()
+        .timeout(HF_API_TIMEOUT)
+        .build()
+        .map_err(|_| HfRepoLookupError::Transport)?;
+    let url = format!("https://huggingface.co/api/models/{repo_id}");
+    let mut req = client.get(&url);
+    if let Some(token) = hf_token.map(str::trim).filter(|t| !t.is_empty()) {
+        req = req.bearer_auth(token);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|_| HfRepoLookupError::Transport)?;
+    let status = resp.status();
+    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        return Err(HfRepoLookupError::Status(format!(
+            "Hugging Face repository `{repo_id}` requires authentication or access permission. Configure your HF token in Settings."
+        )));
+    }
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err(HfRepoLookupError::Status(format!(
+            "Hugging Face repository `{repo_id}` was not found."
+        )));
+    }
+    if !status.is_success() {
+        return Err(HfRepoLookupError::Transport);
+    }
+    let parsed: HfModelResponse = resp
+        .json()
+        .await
+        .map_err(|_| HfRepoLookupError::Transport)?;
+    let siblings = parsed.siblings.unwrap_or_default();
+    Ok(filter_litertlm_filenames(
+        siblings.iter().map(|s| s.rfilename.as_str()),
+    ))
+}
+
+#[tauri::command]
+pub async fn list_hf_repo_files(
+    state: State<'_, AppState>,
+    repo_id: String,
+) -> Result<Vec<String>, String> {
+    let clean_repo = validate_repo_id(&repo_id)?;
+    let hf_token = get_hf_token(&state);
+    fetch_hf_litertlm_files(&clean_repo, hf_token.as_deref())
+        .await
+        .map_err(|err| match err {
+            HfRepoLookupError::Status(msg) => msg,
+            HfRepoLookupError::Transport => {
+                format!("Could not reach Hugging Face to list files for `{clean_repo}`.")
+            }
+        })
+}
+
 async fn fetch_api_model_ids(port: u16) -> Option<Vec<String>> {
     let client = reqwest::Client::builder()
         .timeout(API_MODELS_TIMEOUT)
@@ -640,6 +726,21 @@ async fn pump_cr_lf_stream<R: AsyncRead + Unpin + Send + 'static>(
     }
 }
 
+pub fn format_transfer_failure_message(code_label: &str, combined_tail: &str) -> String {
+    if combined_tail.contains("NoConsoleScreenBufferError")
+        || combined_tail.contains("No Windows console found")
+    {
+        return format!(
+            "Model transfer failed ({code_label}): this repository requires selecting a .litertlm file interactively, which is not supported in background mode. Specify the exact Model File (.litertlm) and try again."
+        );
+    }
+    if combined_tail.is_empty() {
+        format!("Model transfer failed ({code_label}).")
+    } else {
+        format!("Model transfer failed ({code_label}): {combined_tail}")
+    }
+}
+
 fn spawn_model_transfer_job(
     app: AppHandle,
     job_id: String,
@@ -765,14 +866,10 @@ fn spawn_model_transfer_job(
                         .code()
                         .map(|c| format!("exit code {c}"))
                         .unwrap_or_else(|| "terminated".to_string());
-                    let msg = if combined.is_empty() {
-                        format!("Model transfer failed ({code_label}).")
-                    } else {
-                        redact_secret(
-                            &format!("Model transfer failed ({code_label}): {combined}"),
-                            hf_token.as_deref(),
-                        )
-                    };
+                    let msg = redact_secret(
+                        &format_transfer_failure_message(&code_label, &combined),
+                        hf_token.as_deref(),
+                    );
                     (ModelJobState::Failed, Some(msg), auth)
                 }
                 Err(err) => (
@@ -818,7 +915,24 @@ pub async fn pull_model(
 
     let litert_bin = resolve_litert_bin(&state);
     let hf_token = get_hf_token(&state);
-    let args = build_hf_import_args(&clean_repo, clean_file.as_deref(), clean_alias.as_deref());
+    let resolved_file = match clean_file {
+        Some(file) => Some(file),
+        None => match fetch_hf_litertlm_files(&clean_repo, hf_token.as_deref()).await {
+            Ok(files) if files.is_empty() => {
+                return Err(format!("No .litertlm files were found in `{clean_repo}`."));
+            }
+            Ok(mut files) if files.len() == 1 => Some(validate_model_file(&files.remove(0))?),
+            Ok(files) => {
+                return Err(format!(
+                    "Repository `{clean_repo}` contains multiple .litertlm files ({}). Specify the Model File before pulling.",
+                    files.join(", ")
+                ));
+            }
+            Err(HfRepoLookupError::Status(msg)) => return Err(msg),
+            Err(HfRepoLookupError::Transport) => None,
+        },
+    };
+    let args = build_hf_import_args(&clean_repo, resolved_file.as_deref(), clean_alias.as_deref());
     let (job_id, cancel_rx, initial_status) =
         acquire_model_job_slot(&state, ModelJobKind::Pull, clean_repo)?;
 
@@ -1157,5 +1271,27 @@ ID                          SIZE            MODIFIED
         assert!(!detect_hf_auth_error("Downloaded 52% of weights"));
         assert_eq!(extract_progress_pct("Downloading:  42% |███|"), Some(42.0));
         assert_eq!(extract_progress_pct("100.0%"), Some(100.0));
+    }
+
+    #[test]
+    fn filters_and_dedups_litertlm_filenames() {
+        let files = filter_litertlm_filenames([
+            "README.md",
+            "config.json",
+            "model-q8.litertlm",
+            "model-q4.LITERTLM",
+            "model-q8.litertlm",
+            "  ",
+        ]);
+        assert_eq!(files, vec!["model-q4.LITERTLM", "model-q8.litertlm"]);
+    }
+
+    #[test]
+    fn formats_no_console_error_with_actionable_hint() {
+        let msg = format_transfer_failure_message(
+            "exit code 1",
+            "raise NoConsoleScreenBufferError | prompt_toolkit.output.win32.NoConsoleScreenBufferError: No Windows console found.",
+        );
+        assert!(msg.contains("Specify the exact Model File (.litertlm)"));
     }
 }

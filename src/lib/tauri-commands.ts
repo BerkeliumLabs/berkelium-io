@@ -165,6 +165,10 @@ export async function listModels(): Promise<ModelListResult> {
   return invoke<ModelListResult>("list_models")
 }
 
+export async function listHfRepoFiles(repoId: string): Promise<string[]> {
+  return invoke<string[]>("list_hf_repo_files", { repoId })
+}
+
 export async function pullModel(
   repoId: string,
   modelFile?: string,
