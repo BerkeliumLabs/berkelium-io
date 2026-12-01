@@ -444,7 +444,7 @@ pub async fn terminate_external_engine(old_port: u16) -> ExternalKillOutcome {
     outcome
 }
 
-/// Terminates only the `litert-lm serve` child process spawned by Berkelium IO.
+/// Terminates only the `litert-lm serve` child process tree spawned by Berkelium IO.
 /// Externally attached instances are never touched because `engine_child` is `None`.
 pub fn shutdown_managed_engine(state: &AppState) {
     let mut child_guard = state
@@ -452,7 +452,11 @@ pub fn shutdown_managed_engine(state: &AppState) {
         .lock()
         .expect("engine child lock poisoned");
     if let Some(mut child) = child_guard.take() {
+        if let Some(pid) = child.id() {
+            crate::process::kill_process_tree_by_pid(pid);
+        }
         let _ = child.start_kill();
+        let _ = child.try_wait();
     }
     let current = state.get_engine_status();
     if current.origin == EngineOrigin::Managed {
@@ -577,6 +581,60 @@ mod tests {
             ExternalKillOutcome::Failed {
                 reason: "unrecognized process".to_string()
             }
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_kills_managed_child_process_tree() {
+        #[cfg(windows)]
+        let mut cmd = {
+            let mut c = hidden_tokio_command("cmd");
+            c.args(["/C", "ping", "-n", "30", "127.0.0.1"]);
+            c
+        };
+        #[cfg(not(windows))]
+        let mut cmd = {
+            let mut c = hidden_tokio_command("sleep");
+            c.arg("30");
+            c
+        };
+
+        let child = cmd.spawn().expect("failed to spawn test child");
+        let pid = child.id().expect("spawned child must have a PID");
+
+        let state = AppState::default();
+        *state.engine_child.lock().expect("engine child lock poisoned") = Some(child);
+        state.set_engine_status(EngineStatus {
+            state: EngineLifecycleState::Running,
+            origin: EngineOrigin::Managed,
+            port: 19379,
+            error: None,
+        });
+
+        shutdown_managed_engine(&state);
+
+        assert!(state
+            .engine_child
+            .lock()
+            .expect("engine child lock poisoned")
+            .is_none());
+        let status = state.get_engine_status();
+        assert_eq!(status.state, EngineLifecycleState::Stopped);
+        assert_eq!(status.origin, EngineOrigin::None);
+
+        let mut sys = sysinfo::System::new();
+        let mut still_alive = true;
+        for _ in 0..20 {
+            sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+            if sys.process(sysinfo::Pid::from_u32(pid)).is_none() {
+                still_alive = false;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(
+            !still_alive,
+            "managed child process {pid} should be terminated after shutdown"
         );
     }
 }

@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   CURATED_MODEL_PRESETS,
+  listHfRepoFiles,
   type CuratedModelPreset,
   type TokenStatus,
 } from "@/lib/tauri-commands"
@@ -39,12 +40,29 @@ export function ModelPullCard({
   const [repoId, setRepoId] = useState("")
   const [modelFile, setModelFile] = useState("")
   const [alias, setAlias] = useState("")
+  const [availableFiles, setAvailableFiles] = useState<string[]>([])
   const [validationError, setValidationError] = useState<string | null>(null)
+
+  const refreshAvailableFiles = async (targetRepo: string) => {
+    try {
+      const files = await listHfRepoFiles(targetRepo)
+      setAvailableFiles(files)
+      if (files.length === 1) {
+        setModelFile(files[0])
+      }
+    } catch {
+      setAvailableFiles([])
+    }
+  }
 
   const handlePresetClick = (preset: CuratedModelPreset) => {
     setRepoId(preset.id)
     setModelFile(preset.modelFile ?? "")
+    setAvailableFiles([])
     setValidationError(null)
+    if (!preset.modelFile) {
+      void refreshAvailableFiles(preset.id)
+    }
   }
 
   const handleSubmit = async (event: FormEvent) => {
@@ -63,6 +81,9 @@ export function ModelPullCard({
       await onPull(trimmedRepo, modelFile, alias)
     } catch (err) {
       setValidationError(err instanceof Error ? err.message : String(err))
+      if (!modelFile.trim()) {
+        void refreshAvailableFiles(trimmedRepo)
+      }
     }
   }
 
@@ -165,6 +186,36 @@ export function ModelPullCard({
                 disabled={transferRunning}
                 onChange={(e) => setModelFile(e.target.value)}
               />
+              {availableFiles.length > 1 && (
+                <div
+                  role="group"
+                  aria-label="Available .litertlm files"
+                  className="flex flex-wrap gap-1.5 pt-1"
+                >
+                  {availableFiles.map((file) => {
+                    const selected = modelFile.trim() === file
+                    return (
+                      <button
+                        key={file}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={transferRunning}
+                        onClick={() => {
+                          setModelFile(file)
+                          setValidationError(null)
+                        }}
+                        className={`rounded-md border px-2 py-1 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-ring focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 ${
+                          selected
+                            ? "border-primary bg-accent/60 text-foreground"
+                            : "border-border bg-muted/40 text-muted-foreground hover:bg-muted"
+                        }`}
+                      >
+                        {file}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
             <div className="space-y-1.5">

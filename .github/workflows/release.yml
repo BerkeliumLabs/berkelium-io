@@ -1,0 +1,322 @@
+name: Release & Distribute
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  validate-version:
+    name: Validate Version & Tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate tag matches package manifests
+        id: meta
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+
+          if [[ "$VERSION" == "$TAG" ]]; then
+            echo "::error::Tag '$TAG' must start with 'v' (e.g. v0.1.0)."
+            exit 1
+          fi
+
+          PKG_VER=$(node -e "console.log(require('./package.json').version)")
+          TAURI_VER=$(node -e "console.log(require('./src-tauri/tauri.conf.json').version)")
+          CARGO_VER=$(grep -m1 '^version = ' src-tauri/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+
+          echo "Tag version:   $VERSION"
+          echo "package.json:  $PKG_VER"
+          echo "tauri.conf:    $TAURI_VER"
+          echo "Cargo.toml:    $CARGO_VER"
+
+          if [[ "$VERSION" != "$PKG_VER" || "$VERSION" != "$TAURI_VER" || "$VERSION" != "$CARGO_VER" ]]; then
+            echo "::error::Version mismatch! Tag '$TAG' ($VERSION) must match package.json ($PKG_VER), tauri.conf.json ($TAURI_VER), and Cargo.toml ($CARGO_VER)."
+            exit 1
+          fi
+
+          if [[ "$VERSION" == *-* ]]; then
+            IS_PRERELEASE="true"
+          else
+            IS_PRERELEASE="false"
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+  create-release:
+    name: Create Draft Release
+    needs: validate-version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.create.outputs.release_id }}
+    steps:
+      - name: Create draft GitHub Release
+        id: create
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-version.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.validate-version.outputs.is_prerelease }}
+        run: |
+          RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases" \
+            --method POST \
+            -f tag_name="$TAG" \
+            -f name="Berkelium IO $TAG" \
+            -F draft=true \
+            -F prerelease="$IS_PRERELEASE" \
+            -F generate_release_notes=true \
+            --jq '.id')
+          echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
+
+  build-tauri:
+    name: Build (${{ matrix.target }})
+    needs: [validate-version, create-release]
+    runs-on: ${{ matrix.platform }}
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            bundle_args: --bundles dmg
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            bundle_args: --bundles dmg
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundle_args: --bundles nsis,msi
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundle_args: --bundles deb,rpm,appimage
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libsecret-1-dev \
+            pkg-config \
+            build-essential \
+            rpm
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+          key: ${{ matrix.platform }}-${{ matrix.target }}
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and upload Tauri bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Optional Apple code signing & notarization (leave secrets unset for unsigned builds)
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Optional Windows code signing
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          projectPath: .
+          args: --target ${{ matrix.target }} ${{ matrix.bundle_args }}
+
+  publish-release:
+    name: Checksums & Publish Release
+    needs: [validate-version, create-release, build-tauri]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      mac_arm_sha256: ${{ steps.checksums.outputs.mac_arm_sha256 }}
+      mac_arm_asset: ${{ steps.checksums.outputs.mac_arm_asset }}
+      mac_x64_sha256: ${{ steps.checksums.outputs.mac_x64_sha256 }}
+      mac_x64_asset: ${{ steps.checksums.outputs.mac_x64_asset }}
+    steps:
+      - name: Download release assets and compute SHA256SUMS.txt
+        id: checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-version.outputs.tag }}
+        run: |
+          mkdir -p release-assets
+          gh release download "$TAG" --dir release-assets
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+          MAC_ARM_FILE=$(ls -1 *_aarch64.dmg | head -n1)
+          MAC_X64_FILE=$(ls -1 *_x64.dmg | head -n1)
+
+          if [[ -z "$MAC_ARM_FILE" || -z "$MAC_X64_FILE" ]]; then
+            echo "::error::Expected macOS aarch64 and x64 DMG assets were not found."
+            exit 1
+          fi
+
+          MAC_ARM_SHA=$(sha256sum "$MAC_ARM_FILE" | awk '{print $1}')
+          MAC_X64_SHA=$(sha256sum "$MAC_X64_FILE" | awk '{print $1}')
+
+          echo "mac_arm_asset=$MAC_ARM_FILE" >> "$GITHUB_OUTPUT"
+          echo "mac_arm_sha256=$MAC_ARM_SHA" >> "$GITHUB_OUTPUT"
+          echo "mac_x64_asset=$MAC_X64_FILE" >> "$GITHUB_OUTPUT"
+          echo "mac_x64_sha256=$MAC_X64_SHA" >> "$GITHUB_OUTPUT"
+
+          gh release upload "$TAG" SHA256SUMS.txt --clobber
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.validate-version.outputs.tag }}
+        run: |
+          gh release edit "$TAG" --draft=false
+
+  publish-homebrew:
+    name: Update Homebrew Tap
+    needs: [validate-version, publish-release]
+    if: needs.validate-version.outputs.is_prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Homebrew tap token
+        id: check
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew tap update."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout BerkeliumLabs/homebrew-tap
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: BerkeliumLabs/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: homebrew-tap
+
+      - name: Update Casks/berkelium-io.rb
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          VERSION: ${{ needs.validate-version.outputs.version }}
+          TAG: ${{ needs.validate-version.outputs.tag }}
+          MAC_ARM_ASSET: ${{ needs.publish-release.outputs.mac_arm_asset }}
+          MAC_ARM_SHA: ${{ needs.publish-release.outputs.mac_arm_sha256 }}
+          MAC_X64_ASSET: ${{ needs.publish-release.outputs.mac_x64_asset }}
+          MAC_X64_SHA: ${{ needs.publish-release.outputs.mac_x64_sha256 }}
+        run: |
+          mkdir -p homebrew-tap/Casks
+          cat <<EOF > homebrew-tap/Casks/berkelium-io.rb
+          cask "berkelium-io" do
+            arch arm: "aarch64", intel: "x64"
+
+            version "${VERSION}"
+            sha256 arm:   "${MAC_ARM_SHA}",
+                   intel: "${MAC_X64_SHA}"
+
+            url "https://github.com/BerkeliumLabs/berkelium-io/releases/download/v#{version}/berkelium-io_#{version}_#{arch}.dmg",
+                verified: "github.com/BerkeliumLabs/berkelium-io/"
+            name "Berkelium IO"
+            desc "Lightweight desktop control plane for running local AI models with LiteRT-LM"
+            homepage "https://github.com/BerkeliumLabs/berkelium-io"
+
+            livecheck do
+              url :url
+              strategy :github_latest
+            end
+
+            app "berkelium-io.app"
+
+            zap trash: [
+              "~/Library/Application Support/io.berkelium.app",
+              "~/Library/Caches/io.berkelium.app",
+              "~/Library/Preferences/io.berkelium.app.plist",
+              "~/Library/Saved Application State/io.berkelium.app.savedState",
+            ]
+          end
+          EOF
+
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/berkelium-io.rb
+          if git diff --cached --quiet; then
+            echo "No changes to Casks/berkelium-io.rb"
+          else
+            git commit -m "Update berkelium-io to ${TAG}"
+            git push
+          fi
+
+  publish-winget:
+    name: Submit Winget Package PR
+    needs: [validate-version, publish-release]
+    if: needs.validate-version.outputs.is_prerelease != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Winget token
+        id: check
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [[ -z "$WINGET_TOKEN" ]]; then
+            echo "::notice::WINGET_TOKEN is not configured; skipping Winget PR submission."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish to microsoft/winget-pkgs
+        if: steps.check.outputs.enabled == 'true'
+        uses: vedantmgoyal9/winget-releaser@v2
+        with:
+          identifier: BerkeliumLabs.BerkeliumIO
+          version: ${{ needs.validate-version.outputs.version }}
+          installers-regex: '-setup\.exe$'
+          token: ${{ secrets.WINGET_TOKEN }}

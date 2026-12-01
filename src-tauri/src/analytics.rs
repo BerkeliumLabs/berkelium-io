@@ -86,6 +86,7 @@ pub struct RequestTelemetry {
 
 enum WriterMsg {
     Row(RequestTelemetry),
+    #[allow(dead_code)]
     Flush(mpsc::Sender<()>),
     Shutdown(mpsc::Sender<()>),
 }
@@ -162,6 +163,7 @@ impl AnalyticsStore {
     }
 
     /// Waits up to `timeout` for all currently queued rows to be committed.
+    #[cfg(test)]
     pub fn flush(&self, timeout: Duration) -> bool {
         let (ack_tx, ack_rx) = mpsc::channel();
         if self.writer_tx.send(WriterMsg::Flush(ack_tx)).is_err() {
@@ -186,6 +188,7 @@ impl AnalyticsStore {
         }
     }
 
+    #[cfg(test)]
     pub fn read_connection(&self) -> &Mutex<Connection> {
         &self.read_conn
     }

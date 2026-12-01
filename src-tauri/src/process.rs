@@ -34,6 +34,24 @@ pub fn hidden_tokio_command(program: &str) -> Command {
     cmd
 }
 
+/// Terminates a process and its descendant process tree by PID.
+pub fn kill_process_tree_by_pid(pid: u32) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .output();
+    }
+}
+
 /// Abstraction over process execution so prerequisite detection and installation
 /// can be unit-tested without hitting the network or host binaries.
 pub trait CommandRunner: Send + Sync {

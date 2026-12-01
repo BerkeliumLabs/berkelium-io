@@ -1,8 +1,10 @@
 [package]
 name = "berkelium-io"
 version = "0.1.0"
-description = "A Tauri App"
-authors = ["you"]
+description = "Lightweight desktop control plane for running local AI models with LiteRT-LM"
+authors = ["BerkeliumLabs"]
+repository = "https://github.com/BerkeliumLabs/berkelium-io"
+homepage = "https://github.com/BerkeliumLabs/berkelium-io"
 edition = "2024"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html

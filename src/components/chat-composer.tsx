@@ -65,7 +65,7 @@ export function ChatComposer({
   return (
     <form
       onSubmit={handleSubmit}
-      className="border-t border-border bg-background px-4 py-3 lg:px-6"
+      className="shrink-0 border-t border-border bg-background px-4 py-3 lg:px-6"
     >
       <div className="mx-auto w-full max-w-3xl">
         <label htmlFor="chat-prompt-input" className="sr-only">
