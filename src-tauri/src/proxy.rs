@@ -41,6 +41,7 @@ const HOP_BY_HOP_HEADERS: &[&str] = &[
     "host",
 ];
 
+#[cfg(test)]
 pub fn proxy_address(host: &str, port: u16) -> SocketAddr {
     format!("{host}:{port}")
         .parse()
@@ -94,6 +95,7 @@ impl ProxyController {
         self.upstream_port.store(port, Ordering::Release);
     }
 
+    #[cfg(test)]
     pub fn upstream_port(&self) -> u16 {
         self.upstream_port.load(Ordering::Acquire)
     }
@@ -159,8 +161,6 @@ impl ProxyController {
         std_listener
             .set_nonblocking(true)
             .map_err(|e| format!("failed to set nonblocking listener: {e}"))?;
-        let listener = tokio::net::TcpListener::from_std(std_listener)
-            .map_err(|e| format!("failed to adopt tokio listener: {e}"))?;
 
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -179,6 +179,13 @@ impl ProxyController {
         let router = build_router(router_state);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
         let server_fut = async move {
+            let listener = match tokio::net::TcpListener::from_std(std_listener) {
+                Ok(l) => l,
+                Err(err) => {
+                    eprintln!("[proxy] failed to adopt tokio listener: {err}");
+                    return;
+                }
+            };
             let _ = axum::serve(listener, router)
                 .with_graceful_shutdown(async move {
                     let _ = shutdown_rx.await;

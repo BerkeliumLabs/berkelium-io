@@ -184,6 +184,7 @@ pub fn parse_windows_npu_json(raw: &str) -> Option<String> {
 }
 
 /// Derives Apple Silicon GPU/ANE indicators from `sysctl machdep.cpu.brand_string`.
+#[cfg(any(test, target_os = "macos"))]
 pub fn parse_macos_sysctl(brand: &str) -> (Option<String>, bool, Option<String>) {
     let trimmed = brand.trim();
     if trimmed.to_ascii_lowercase().contains("apple") {
@@ -198,6 +199,7 @@ pub fn parse_macos_sysctl(brand: &str) -> (Option<String>, bool, Option<String>)
 }
 
 /// Extracts GPU name from `vulkaninfo --summary` text output.
+#[cfg(any(test, target_os = "linux"))]
 pub fn parse_vulkaninfo_summary(raw: &str) -> Option<String> {
     for line in raw.lines() {
         let trimmed = line.trim();
