@@ -104,3 +104,11 @@ This frontend uses `shadcn/ui` (`radix-nova` style) with Tailwind CSS v4. Config
 ```sh
 pnpm dlx shadcn@latest add button card dialog
 ```
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for the planned initial release (`0.1.0`) and upcoming release notes.
+
+## License
+
+Licensed under the [MIT License](LICENSE) — Copyright (c) 2026 Berkelium Labs.
