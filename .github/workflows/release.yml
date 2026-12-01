@@ -95,7 +95,7 @@ jobs:
           - platform: macos-latest
             target: aarch64-apple-darwin
             bundle_args: --bundles dmg
-          - platform: macos-latest
+          - platform: macos-15-intel
             target: x86_64-apple-darwin
             bundle_args: --bundles dmg
           - platform: windows-latest
@@ -148,10 +148,9 @@ jobs:
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build and upload Tauri bundles
-        uses: tauri-apps/tauri-action@v0
+      - name: Configure optional code signing
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Optional Apple code signing & notarization (leave secrets unset for unsigned builds)
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -159,9 +158,34 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Optional Windows code signing
+          # Optional Windows / Tauri updater code signing
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # Only export non-empty signing secrets; an empty APPLE_CERTIFICATE causes tauri-bundler to invoke security import on "".
+          for var in \
+            APPLE_CERTIFICATE \
+            APPLE_CERTIFICATE_PASSWORD \
+            APPLE_SIGNING_IDENTITY \
+            APPLE_ID \
+            APPLE_PASSWORD \
+            APPLE_TEAM_ID \
+            TAURI_SIGNING_PRIVATE_KEY \
+            TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
+            val="${!var-}"
+            if [[ -n "$val" ]]; then
+              {
+                echo "${var}<<__GH_ENV_EOF__"
+                printf '%s\n' "$val"
+                echo "__GH_ENV_EOF__"
+              } >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Build and upload Tauri bundles
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           projectPath: .

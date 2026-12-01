@@ -101,6 +101,7 @@ pub fn compute_config_limits(specs: &SystemSpecs) -> ConfigLimits {
     }
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
 fn is_software_gpu_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("basic render driver")
@@ -110,6 +111,7 @@ fn is_software_gpu_name(name: &str) -> bool {
         || lower.contains("rdp")
 }
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Deserialize)]
 struct WinGpuRow {
     #[serde(alias = "Name", alias = "name")]
@@ -121,6 +123,7 @@ struct WinGpuRow {
 }
 
 /// Parses JSON output from the Windows CIM/registry GPU query into `(name, vram_bytes)`.
+#[cfg(any(target_os = "windows", test))]
 pub fn parse_windows_gpu_json(raw: &str) -> Option<(String, Option<u64>)> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "null" {
@@ -158,6 +161,7 @@ pub fn parse_windows_gpu_json(raw: &str) -> Option<(String, Option<u64>)> {
     best
 }
 
+#[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Deserialize)]
 struct WinNpuRow {
     #[serde(alias = "FriendlyName", alias = "friendly_name")]
@@ -165,6 +169,7 @@ struct WinNpuRow {
 }
 
 /// Parses JSON output from the Windows PnP NPU device query.
+#[cfg(any(target_os = "windows", test))]
 pub fn parse_windows_npu_json(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "null" {

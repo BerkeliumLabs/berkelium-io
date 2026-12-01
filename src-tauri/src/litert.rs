@@ -309,6 +309,7 @@ pub enum ExternalKillOutcome {
     Failed { reason: String },
 }
 
+#[cfg(any(target_os = "windows", test))]
 pub fn parse_netstat_listening_pid(output: &str, port: u16) -> Option<u32> {
     let target_v4 = format!("127.0.0.1:{port}");
     let target_any_v4 = format!("0.0.0.0:{port}");
