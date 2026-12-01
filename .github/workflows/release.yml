@@ -208,6 +208,7 @@ jobs:
         id: checksums
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.validate-version.outputs.tag }}
         run: |
           mkdir -p release-assets
@@ -237,6 +238,7 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.validate-version.outputs.tag }}
         run: |
           gh release edit "$TAG" --draft=false
