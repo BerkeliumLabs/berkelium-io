@@ -673,23 +673,7 @@ fn finalize_job_status(
     Some(status_guard.clone())
 }
 
-fn kill_process_tree_by_pid(pid: u32) {
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .output();
-    }
-}
+use crate::process::kill_process_tree_by_pid;
 
 async fn pump_cr_lf_stream<R: AsyncRead + Unpin + Send + 'static>(
     mut reader: R,
