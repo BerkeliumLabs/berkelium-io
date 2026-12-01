@@ -97,6 +97,7 @@ function AppWorkspace({
 
   return (
     <SidebarProvider
+      className="h-svh overflow-hidden"
       style={
         {
           "--sidebar-width": "calc(var(--spacing) * 72)",
@@ -105,10 +106,16 @@ function AppWorkspace({
       }
     >
       <AppSidebar currentPath={pathname} onNavigate={onNavigate} />
-      <SidebarInset>
+      <SidebarInset className="min-h-0 overflow-hidden">
         <SiteHeader pageTitle={page.title} />
-        <div className="flex flex-1 flex-col">
-          <div className="@container/main flex flex-1 flex-col gap-2">
+        <div
+          className={
+            pathname === "/chat"
+              ? "flex min-h-0 flex-1 flex-col overflow-hidden"
+              : "flex min-h-0 flex-1 flex-col overflow-y-auto"
+          }
+        >
+          <div className="@container/main flex min-h-0 flex-1 flex-col gap-2">
             {engineStatus?.state === "Starting" && (
               <div className="px-4 pt-4 lg:px-6">
                 <Alert role="status">

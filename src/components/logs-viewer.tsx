@@ -54,6 +54,7 @@ export function LogsViewer({
     count: entries.length,
     getScrollElement: () => scrollRef.current,
     estimateSize: () => 26,
+    measureElement: (el) => el.getBoundingClientRect().height,
     overscan: 20,
   })
 
@@ -148,7 +149,7 @@ export function LogsViewer({
         aria-label="CLI log output"
         tabIndex={0}
         onScroll={handleScroll}
-        className="h-[calc(100vh-18rem)] min-h-80 w-full overflow-auto px-3 py-2 font-mono text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="h-[calc(100vh-18rem)] min-h-80 w-full overflow-x-hidden overflow-y-auto px-3 py-2 font-mono text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
       >
         <div
           style={{
@@ -163,16 +164,16 @@ export function LogsViewer({
             return (
               <div
                 key={entry.seq}
+                ref={virtualizer.measureElement}
                 data-index={virtualRow.index}
                 style={{
                   position: "absolute",
                   top: 0,
                   left: 0,
                   width: "100%",
-                  height: `${virtualRow.size}px`,
                   transform: `translateY(${virtualRow.start}px)`,
                 }}
-                className="flex items-center gap-2 whitespace-pre leading-6"
+                className="flex items-start gap-2 py-0.5 leading-5"
               >
                 <span
                   title={entry.timestamp}
@@ -189,7 +190,9 @@ export function LogsViewer({
                 <span className="w-22 shrink-0 truncate text-muted-foreground">
                   [{entry.source}/{entry.stream}]
                 </span>
-                <span className="text-foreground">{entry.line}</span>
+                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-foreground">
+                  {entry.line}
+                </span>
               </div>
             )
           })}
