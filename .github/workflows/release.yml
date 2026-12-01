@@ -67,11 +67,25 @@ jobs:
     steps:
       - name: Create draft GitHub Release
         id: create
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ needs.validate-version.outputs.tag }}
           IS_PRERELEASE: ${{ needs.validate-version.outputs.is_prerelease }}
         run: |
+          if gh api "repos/${{ github.repository }}/releases/tags/${TAG}" >/dev/null 2>&1; then
+            echo "::error::A published GitHub release for tag '${TAG}' already exists. Delete it before re-running or bump the version."
+            exit 1
+          fi
+
+          # Clean up any stale draft releases for the same tag so tag-based lookups stay unambiguous.
+          STALE_DRAFTS=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" \
+            --jq ".[] | select(.draft == true and .tag_name == \"${TAG}\") | .id")
+          for draft_id in $STALE_DRAFTS; do
+            echo "Deleting stale draft release ${draft_id} for ${TAG}"
+            gh api --method DELETE "repos/${{ github.repository }}/releases/${draft_id}"
+          done
+
           RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases" \
             --method POST \
             -f tag_name="$TAG" \
@@ -206,19 +220,47 @@ jobs:
     steps:
       - name: Download release assets and compute SHA256SUMS.txt
         id: checksums
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.validate-version.outputs.tag }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
           mkdir -p release-assets
-          gh release download "$TAG" --dir release-assets
+
+          ASSETS_JSON=$(gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets?per_page=100")
+          ASSET_COUNT=$(echo "$ASSETS_JSON" | jq -s '[.[][]] | length')
+          if [[ "$ASSET_COUNT" -eq 0 ]]; then
+            echo "::error::No assets found on release ID ${RELEASE_ID} (${TAG})."
+            exit 1
+          fi
+
+          # Download each asset by ID (excluding any prior SHA256SUMS.txt on re-runs).
+          while IFS=$'\t' read -r asset_id asset_name; do
+            if [[ "$asset_name" == "SHA256SUMS.txt" ]]; then
+              continue
+            fi
+            echo "Downloading ${asset_name} (asset ${asset_id})..."
+            gh api -H "Accept: application/octet-stream" \
+              "repos/${GH_REPO}/releases/assets/${asset_id}" > "release-assets/${asset_name}"
+          done < <(echo "$ASSETS_JSON" | jq -r '.[] | "\(.id)\t\(.name)"')
+
           cd release-assets
-          sha256sum * > SHA256SUMS.txt
+          shopt -s nullglob
+          ASSET_FILES=(*)
+          if [[ ${#ASSET_FILES[@]} -eq 0 ]]; then
+            echo "::error::No downloadable build assets found on release ID ${RELEASE_ID} (${TAG})."
+            exit 1
+          fi
+
+          sha256sum "${ASSET_FILES[@]}" > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-          MAC_ARM_FILE=$(ls -1 *_aarch64.dmg | head -n1)
-          MAC_X64_FILE=$(ls -1 *_x64.dmg | head -n1)
+          MAC_ARM_FILES=(*_aarch64.dmg)
+          MAC_X64_FILES=(*_x64.dmg)
+          MAC_ARM_FILE="${MAC_ARM_FILES[0]-}"
+          MAC_X64_FILE="${MAC_X64_FILES[0]-}"
 
           if [[ -z "$MAC_ARM_FILE" || -z "$MAC_X64_FILE" ]]; then
             echo "::error::Expected macOS aarch64 and x64 DMG assets were not found."
@@ -233,15 +275,28 @@ jobs:
           echo "mac_x64_asset=$MAC_X64_FILE" >> "$GITHUB_OUTPUT"
           echo "mac_x64_sha256=$MAC_X64_SHA" >> "$GITHUB_OUTPUT"
 
-          gh release upload "$TAG" SHA256SUMS.txt --clobber
+          # Replace existing SHA256SUMS.txt if present, then upload directly to RELEASE_ID.
+          OLD_SUMS_ID=$(echo "$ASSETS_JSON" | jq -r '.[] | select(.name == "SHA256SUMS.txt") | .id' | head -n1)
+          if [[ -n "$OLD_SUMS_ID" ]]; then
+            gh api --method DELETE "repos/${GH_REPO}/releases/assets/${OLD_SUMS_ID}"
+          fi
+
+          curl -fsSL \
+            -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: text/plain" \
+            --data-binary "@SHA256SUMS.txt" \
+            "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=SHA256SUMS.txt" >/dev/null
 
       - name: Publish GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ needs.validate-version.outputs.tag }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
-          gh release edit "$TAG" --draft=false
+          gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -F draft=false >/dev/null
 
   publish-homebrew:
     name: Update Homebrew Tap
