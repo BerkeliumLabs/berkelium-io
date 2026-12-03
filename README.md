@@ -69,22 +69,55 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ## Development
 
+### Repository Layout
+
+- `Cargo.toml` / `rust/` — Rust CLI (`cargo-berkelium`), Control-Plane HTTP/SSE server (`rust/server.rs`), `EventBus` (`rust/events.rs`), OpenAI-compatible inference proxy (`rust/proxy.rs`), DuckDB analytics (`rust/analytics.rs`), and `litert-lm` process orchestration.
+- `src/` — React 19 + TypeScript + Tailwind CSS v4 frontend (`src/lib/api-client.ts` + `src/lib/commands.ts`).
+- `dist/` — Production Vite bundle embedded into the Rust binary via `rust-embed` (gitignored for normal commits, included in crate packaging).
+
+### Two-Terminal Dev Workflow
+
+Run the Rust backend and Vite HMR dev server side-by-side:
+
 ```sh
-# Install frontend dependencies
+# Install frontend dependencies (first time)
 pnpm install
 
 # Terminal 1: Start the Rust Control-Plane server on :4173 without opening a browser
 cargo run -- berkelium --no-open
 
-# Terminal 2: Start Vite HMR on :1420 (proxies /api/* and /api/events to :4173)
+# Terminal 2: Start Vite HMR on :1420 (proxies /api/* and /api/events SSE to :4173)
 pnpm dev
+```
 
-# Typecheck & build embedded frontend assets into dist/
+Open `http://localhost:1420` in your browser. The Control-Plane server (`127.0.0.1:4173`) runs on a separate listener from the inference proxy (`proxy_port`, default `9379`), so changing `proxy_port` or restarting the proxy in Settings never drops the UI or SSE connection.
+
+### Building, Testing & Local Install
+
+```sh
+# Frontend typecheck, unit tests, and production bundle (updates dist/ for rust-embed)
+npx tsc --noEmit
+pnpm test
 pnpm build
 
-# Run Rust & frontend tests
+# Rust check and tests (use --release when benchmarking the 100k-row DuckDB query test)
+cargo check
 cargo test
-pnpm test
+cargo test --release
+
+# Install locally as `cargo berkelium`
+cargo install --path .
+```
+
+### Packaging for crates.io
+
+`dist/` is gitignored during development but packed into the `.crate` archive via `include` in `Cargo.toml`. Always build the frontend before packaging or publishing:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+cargo package --list --allow-dirty
+cargo publish --allow-dirty
 ```
 
 ## UI Components
