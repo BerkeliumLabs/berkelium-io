@@ -23,7 +23,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 import { formatCompactNumber, formatLatencyMs } from "@/lib/analytics-utils"
-import type { AnalyticsResult } from "@/lib/tauri-commands"
+import type { AnalyticsResult } from "@/lib/commands"
 
 interface AnalyticsChartsProps {
   data: AnalyticsResult

@@ -1,70 +1,59 @@
 # Berkelium IO
 
-**Berkelium IO** is a lightweight, low-resource desktop control plane for running AI models locally on personal PCs using Google AI Edge's **LiteRT-LM** engine (`litert-lm` CLI).
+**Berkelium IO** is a lightweight, low-resource CLI and embedded web control plane (`cargo berkelium`) for running AI models locally on personal PCs using Google AI Edge's **LiteRT-LM** engine (`litert-lm` CLI).
 
-Built with **Tauri v2**, **Rust**, **React 19**, **TypeScript**, and **shadcn/ui**, Berkelium IO manages the `litert-lm` CLI lifecycle, model downloads, hardware backend configuration, local OpenAI-compatible serving, and usage analytics from a single native desktop app.
+Built with **Rust**, **Axum**, **rust-embed**, **React 19**, **TypeScript**, and **shadcn/ui**, Berkelium IO manages the `litert-lm` CLI lifecycle, model downloads, hardware backend configuration, local OpenAI-compatible serving, and usage analytics from a single standalone binary.
 
-## Download & Installation
+## Installation
 
-Pre-built installers and binaries are published on [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
-
-### Windows (`winget` or Installer)
-
-```powershell
-winget install BerkeliumLabs.BerkeliumIO
-```
-
-Or download the `*-setup.exe` (NSIS) or `.msi` installer directly from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
-
-> **Note (SmartScreen):** Releases are currently unsigned. If Windows SmartScreen prompts on first launch, click **More info → Run anyway**.
-
-### macOS (`Homebrew` or DMG)
+### Quick Install (`cargo-binstall` — prebuilt binaries, no C++ compiler needed)
 
 ```sh
-brew install --cask berkeliumlabs/tap/berkelium-io
+cargo binstall berkelium-io
 ```
 
-Or download the `.dmg` for your architecture (`aarch64` for Apple Silicon, `x64` for Intel) from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
+### Install from crates.io (`cargo install`)
 
-> **Note (Gatekeeper):** Releases are currently unsigned. If macOS reports that the app is damaged or from an unidentified developer, clear the quarantine attribute after dragging `berkelium-io.app` to `/Applications`:
-> ```sh
-> xattr -cr /Applications/berkelium-io.app
-> ```
+```sh
+cargo install berkelium-io
+```
 
-### Linux (GitHub Releases)
+Pre-built frontend assets (`dist/`) are bundled inside the crate, so **Node.js is not required** to install or run `berkelium-io`.
 
-Download the package for your distribution from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest):
+> **Build-Time Note:** `berkelium-io` compiles embedded DuckDB (`duckdb` with `bundled`) from C++ source during `cargo install`, which typically takes **3–6 minutes** and requires a C++ toolchain. Use `cargo binstall berkelium-io` or download a prebuilt archive from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest) to skip compiling from source.
 
-- **AppImage** (universal):
-  ```sh
-  chmod +x berkelium-io_*.AppImage
-  ./berkelium-io_*.AppImage
-  ```
-- **Debian / Ubuntu** (`.deb`):
-  ```sh
-  sudo dpkg -i berkelium-io_*.deb
-  ```
-- **Fedora / RHEL** (`.rpm`):
-  ```sh
-  sudo rpm -i berkelium-io_*.rpm
-  ```
+### Usage
 
-### Verifying Downloads
+```sh
+# Launch the Control-Plane server and open the embedded web GUI (default: http://127.0.0.1:4173)
+cargo berkelium
 
-Every release includes a `SHA256SUMS.txt` file. Verify your download before installing:
+# Choose a custom or ephemeral port, or skip opening the browser
+cargo berkelium --ui-port 0 --no-open
+
+# Run headless (inference proxy + litert-lm serve without opening a browser)
+cargo berkelium serve
+
+# Direct model management CLI commands
+cargo berkelium list
+cargo berkelium pull litert-community/gemma-4-E2B-it-litert-lm --file gemma-4-E2B-it.litertlm
+cargo berkelium rm <model_id>
+```
+
+### Verifying GitHub Release Downloads
+
+Every release includes a `SHA256SUMS.txt` file. Verify your download before extracting:
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing
 ```
 
-For maintainers: see [DISTRIBUTION.md](DISTRIBUTION.md) for the CI/CD release pipeline, tap/winget setup, and signing guide.
-
 ## Core Architecture
 
 - **CLI Lifecycle & Installation (Rust)**: Detects `litert-lm` (and `uv` / Python 3.10+) on the host system, installs or upgrades `litert-lm` on demand, and manages `~/.litert-lm/config.json` (hardware backends `cpu`/`gpu`/`npu`, token limits, speculative decoding).
 - **Engine Orchestration (Rust)**: Spawns and supervises `litert-lm` commands (`list`, `pull`, `import`, `rm`, `serve`) as managed child processes with clean shutdown on app exit and real-time event streaming to the UI.
-- **Local API & Usage Analytics (Rust + SQLite)**: Optionally proxies the local `litert-lm serve` OpenAI-compatible endpoints (`/v1/models`, `/v1/chat/completions`, `/v1/embeddings`) through Tauri to record token usage, latency, and model activity for both in-app and external client traffic.
-- **Desktop GUI (React + Tailwind v4 + shadcn/ui)**:
+- **Local API & Usage Analytics (Rust + DuckDB)**: Proxies the local `litert-lm serve` OpenAI-compatible endpoints (`/v1/models`, `/v1/chat/completions`, `/v1/embeddings`) on a dedicated listener to record token usage, latency, and model activity for both in-app and external client traffic.
+- **Embedded Web GUI (React + Tailwind v4 + shadcn/ui)**:
   - `/` **Dashboard**: Overview of active server status, resource/usage summary, and recent activity.
   - `/models`: Browse, pull, import, configure, and remove `.litertlm` models.
   - `/chat`: Interactive local chat against the running `litert-lm` server.
@@ -74,8 +63,8 @@ For maintainers: see [DISTRIBUTION.md](DISTRIBUTION.md) for the CI/CD release pi
 
 ## Prerequisites
 
-- **Node.js** & **pnpm**
-- **Rust** toolchain (`rustup`, `cargo`) + Tauri v2 system prerequisites
+- **Node.js** & **pnpm** (development only; not required for `cargo install`)
+- **Rust** toolchain (`rustup`, `cargo`) + C++ build tools (for bundled DuckDB)
 - **LiteRT-LM CLI** (`litert-lm`, requires Python >= 3.10 or `uv`; Berkelium IO is designed to manage this installation automatically)
 
 ## Development
@@ -84,17 +73,18 @@ For maintainers: see [DISTRIBUTION.md](DISTRIBUTION.md) for the CI/CD release pi
 # Install frontend dependencies
 pnpm install
 
-# Run frontend only (Vite dev server)
+# Terminal 1: Start the Rust Control-Plane server on :4173 without opening a browser
+cargo run -- berkelium --no-open
+
+# Terminal 2: Start Vite HMR on :1420 (proxies /api/* and /api/events to :4173)
 pnpm dev
 
-# Run full Tauri desktop app in development
-pnpm tauri dev
-
-# Typecheck & build frontend
+# Typecheck & build embedded frontend assets into dist/
 pnpm build
 
-# Build production desktop bundle
-pnpm tauri build
+# Run Rust & frontend tests
+cargo test
+pnpm test
 ```
 
 ## UI Components

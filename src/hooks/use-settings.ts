@@ -1,75 +1,39 @@
 import { useCallback, useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
+import {
+  applyPortChanges as apiApplyPortChanges,
+  checkPortAvailable as apiCheckPortAvailable,
+  clearHfToken,
+  getConfigLimits,
+  getEngineStatus,
+  getHfTokenStatus,
+  getSettings,
+  getSystemSpecs,
+  restartManagedEngine,
+  saveSettings as apiSaveSettings,
+  setHfToken,
+  type AppSettings,
+  type ApplyPortChangesResult,
+  type BackendLimits,
+  type ClampedField,
+  type ConfigLimits,
+  type ExternalKillOutcome,
+  type LoadSettingsResult,
+  type SaveSettingsResult,
+  type SystemSpecs,
+  type TokenStatus,
+} from "@/lib/commands"
 
-export interface SystemSpecs {
-  total_ram_bytes: number
-  available_ram_bytes: number
-  cpu_brand: string
-  physical_cores: number
-  logical_cores: number
-  gpu_name: string | null
-  gpu_vram_bytes: number | null
-  npu_available: boolean
-  npu_name: string | null
-}
-
-export interface BackendLimits {
-  max_num_tokens: number
-  max_output_tokens: number
-}
-
-export interface ConfigLimits {
-  max_num_tokens: number
-  max_output_tokens: number
-  threads: number
-  backends: string[]
-  per_backend: Record<string, BackendLimits>
-}
-
-export interface AppSettings {
-  proxy_port: number
-  internal_serve_port: number
-  backend: string
-  max_num_tokens: number
-  max_output_tokens: number
-  threads: number
-  mtp_enabled: boolean
-  hf_token_configured: boolean
-}
-
-export interface ClampedField {
-  field: string
-  previous: string
-  clamped_to: string
-  reason: string
-}
-
-export interface LoadSettingsResult {
-  settings: AppSettings
-  clamped: ClampedField[]
-  corrupt_recovered: boolean
-}
-
-export interface SaveSettingsResult {
-  settings: AppSettings
-  restart_required: boolean
-}
-
-export type ExternalKillOutcome =
-  | { outcome: "killed"; pid: number; old_port: number }
-  | { outcome: "not_running" }
-  | { outcome: "failed"; reason: string }
-
-export interface ApplyPortChangesResult {
-  settings: AppSettings
-  proxy_status: { state: string; port: number; error: string | null }
-  engine_status: { state: string; origin: string; port: number; error: string | null }
-  external_kill: ExternalKillOutcome | null
-}
-
-export interface TokenStatus {
-  configured: boolean
-  session_only: boolean
+export type {
+  AppSettings,
+  ApplyPortChangesResult,
+  BackendLimits,
+  ClampedField,
+  ConfigLimits,
+  ExternalKillOutcome,
+  LoadSettingsResult,
+  SaveSettingsResult,
+  SystemSpecs,
+  TokenStatus,
 }
 
 export function useSettings() {
@@ -98,14 +62,12 @@ export function useSettings() {
     setLoadingSpecs(true)
     setSpecsError(null)
     try {
-      const nextSpecs = await invoke<SystemSpecs>("get_system_specs", {
-        refresh,
-      })
+      const nextSpecs = await getSystemSpecs(refresh)
       const [nextLimits, loaded, tok, eng] = await Promise.all([
-        invoke<ConfigLimits>("get_config_limits"),
-        invoke<LoadSettingsResult>("get_settings"),
-        invoke<TokenStatus>("get_hf_token_status"),
-        invoke<{ origin: string }>("get_engine_status").catch(() => ({
+        getConfigLimits(),
+        getSettings(),
+        getHfTokenStatus(),
+        getEngineStatus().catch(() => ({
           origin: "none",
         })),
       ])
@@ -137,9 +99,7 @@ export function useSettings() {
       setSaving(true)
       setSaveError(null)
       try {
-        const res = await invoke<SaveSettingsResult>("save_settings", {
-          settings: next,
-        })
+        const res = await apiSaveSettings(next)
         setSettings(res.settings)
         setClampedNotices([])
         setCorruptRecovered(false)
@@ -167,7 +127,7 @@ export function useSettings() {
   const checkPortAvailable = useCallback(
     async (field: "proxy_port" | "internal_serve_port", port: number) => {
       try {
-        return await invoke<boolean>("check_port_available", { field, port })
+        return await apiCheckPortAvailable(field, port)
       } catch {
         return true
       }
@@ -180,9 +140,7 @@ export function useSettings() {
     setSaveError(null)
     setExternalKillNotice(null)
     try {
-      const res = await invoke<ApplyPortChangesResult>("apply_port_changes", {
-        settings: next,
-      })
+      const res = await apiApplyPortChanges(next)
       setSettings(res.settings)
       setClampedNotices([])
       setCorruptRecovered(false)
@@ -209,7 +167,7 @@ export function useSettings() {
     setRestarting(true)
     setSaveError(null)
     try {
-      await invoke("restart_managed_engine")
+      await restartManagedEngine()
       setRestartRequired(false)
       setStatusMessage("LiteRT-LM engine restarted with updated configuration.")
     } catch (err) {
@@ -226,7 +184,7 @@ export function useSettings() {
   }, [])
 
   const saveToken = useCallback(async (token: string) => {
-    const status = await invoke<TokenStatus>("set_hf_token", { token })
+    const status = await setHfToken(token)
     setTokenStatus(status)
     setSettings((prev) =>
       prev ? { ...prev, hf_token_configured: status.configured } : prev
@@ -240,7 +198,7 @@ export function useSettings() {
   }, [])
 
   const clearToken = useCallback(async () => {
-    const status = await invoke<TokenStatus>("clear_hf_token")
+    const status = await clearHfToken()
     setTokenStatus(status)
     setSettings((prev) =>
       prev ? { ...prev, hf_token_configured: false } : prev

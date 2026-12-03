@@ -1,4 +1,4 @@
-import type { ModelInfo } from "./tauri-commands.ts"
+import type { ModelInfo } from "./commands.ts"
 
 export interface ChatModelOption {
   id: string

@@ -26,7 +26,7 @@ import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { ModelsProvider, useModels } from "@/hooks/use-models"
 import { usePrerequisites } from "@/hooks/use-prerequisites"
-import type { EngineStatus } from "@/lib/tauri-commands"
+import type { EngineStatus } from "@/lib/commands"
 
 function App() {
   const [pathname, setPathname] = useState(() => window.location.pathname)

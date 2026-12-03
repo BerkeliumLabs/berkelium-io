@@ -9,7 +9,7 @@ import { TodaySummaryCards } from "@/components/dashboard/today-summary-cards"
 import { useModels } from "@/hooks/use-models"
 import { useRuntimeMetrics } from "@/hooks/use-runtime-metrics"
 import { getDateRangeForPreset } from "@/lib/analytics-utils"
-import { getAnalytics, type AnalyticsTotals } from "@/lib/tauri-commands"
+import { getAnalytics, type AnalyticsTotals } from "@/lib/commands"
 
 interface DashboardPageProps {
   onNavigate: (path: string) => void

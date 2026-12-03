@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 
 import { reconcileEmbeddingModels } from "../embedding-models.ts"
-import type { ModelInfo } from "../tauri-commands.ts"
+import type { ModelInfo } from "../commands.ts"
 
 const LOCAL_MODELS: ModelInfo[] = [
   {

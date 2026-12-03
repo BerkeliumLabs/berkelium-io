@@ -1,4 +1,3 @@
-import { openUrl } from "@tauri-apps/plugin-opener"
 import { isValidElement, type ReactNode } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkGfm from "remark-gfm"
@@ -24,6 +23,7 @@ function validateSafeHttpUrl(href: string | undefined): string | null {
   if (!trimmed || trimmed.startsWith("//")) return null
   try {
     const parsed = new URL(trimmed)
+    if (parsed.username || parsed.password) return null
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
       return parsed.toString()
     }
@@ -190,14 +190,17 @@ const markdownComponents: Components = {
       <a
         href={safeUrl}
         title={safeUrl}
+        target="_blank"
         rel="noopener noreferrer"
         className="font-medium text-accent-foreground underline underline-offset-4 hover:opacity-80 focus-visible:rounded-xs focus-visible:outline-2 focus-visible:outline-ring"
         onClick={(e) => {
           e.preventDefault()
-          void openUrl(safeUrl).catch(() => {})
+          const win = window.open(safeUrl, "_blank", "noopener,noreferrer")
+          if (win) win.opener = null
         }}
       >
         {children}
+        <span className="sr-only"> (opens in new tab)</span>
       </a>
     )
   },

@@ -4,18 +4,18 @@
 
 ## Overview
 - **Project**: berkelium-io
-- **Type**: Tauri v2 Desktop Application (Local AI Model Orchestrator & Control Plane for Google AI Edge LiteRT-LM)
-- **Primary Language/Runtime**: TypeScript / React 19 (Vite + Tailwind CSS v4 + shadcn/ui) frontend; Rust (Edition 2024, Tauri v2) backend orchestrating the `litert-lm` CLI (`uv` / Python >= 3.10).
+- **Type**: Standalone Rust CLI (`cargo-berkelium`) + Embedded Web Control Plane for Google AI Edge LiteRT-LM
+- **Primary Language/Runtime**: TypeScript / React 19 (Vite + Tailwind CSS v4 + shadcn/ui) frontend embedded via `rust-embed`; Rust (Edition 2024, Tokio, Axum) backend orchestrating the `litert-lm` CLI (`uv` / Python >= 3.10).
 
 ## Commands
-- **Install**: `pnpm install`
-- **Dev (Desktop)**: `pnpm tauri dev`
-- **Dev (Frontend only)**: `pnpm dev`
-- **Build (Frontend)**: `pnpm build` (`tsc && vite build`)
-- **Build (Desktop)**: `pnpm tauri build`
+- **Install (Frontend)**: `pnpm install`
+- **Dev (Two-terminal)**: `cargo run -- berkelium --no-open` (Control-Plane on `:4173`) + `pnpm dev` (Vite HMR on `:1420` proxying `/api/*`)
+- **Build (Frontend)**: `pnpm build` (`tsc && vite build` -> `dist/`)
+- **Test (Frontend)**: `pnpm test` (`node --test src/lib/__tests__/*.test.ts`)
 - **Typecheck (Frontend)**: `npx tsc --noEmit`
-- **Check (Rust)**: `cargo check --manifest-path src-tauri/Cargo.toml`
-- **Test (Rust)**: `cargo test --manifest-path src-tauri/Cargo.toml`
+- **Check (Rust)**: `cargo check`
+- **Test (Rust)**: `cargo test`
+- **Install (CLI)**: `cargo install --path .` (run via `cargo berkelium`)
 
 - **Knowledge Base & Code Graph**: Consult `.buddhi/docs/` (OKF concept documentation) and use Buddhi MCP tools (`buddhi_search`, `buddhi_read`) before grepping raw source files.
 - **Spec-Driven Development (SDD)**: Features follow the SDD lifecycle:
@@ -29,7 +29,7 @@
 - **Lightweight Planning**: Use `/quick-plan` for quick, non-SDD changes.
 
 ## Architecture & Domain Conventions
-1. **CLI Orchestration in Rust**: All `litert-lm` process execution (`install`, `list`, `pull`, `import`, `rm`, `serve`) belongs in `src-tauri/` Rust commands and managed state—never invoke shell processes directly from React. Always clean up child processes (e.g., `litert-lm serve`) on app exit and suppress console window popups on Windows (`CREATE_NO_WINDOW`).
+1. **CLI Orchestration in Rust**: All `litert-lm` process execution (`install`, `list`, `pull`, `import`, `rm`, `serve`) belongs in `rust/` (`litert.rs`, `models.rs`, `prereqs.rs`, `main.rs`) and managed `Arc<AppState>`—never invoke shell processes directly from React. Always clean up child processes (e.g., `litert-lm serve`) on app exit (`Ctrl+C`/`SIGTERM`) and suppress console window popups on Windows (`CREATE_NO_WINDOW`).
 2. **Analytics via Proxy**: Usage telemetry (`prompt_tokens`, `completion_tokens`, `total_tokens`, latency, model ID) should be captured by the Rust HTTP client/proxy sitting in front of `litert-lm serve` (OpenAI-compatible `/v1/*` endpoints) rather than fragile `--verbose` log scraping.
 3. **Design System Compliance**: Adhere to `DESIGN.md` and `src/index.css` semantic tokens (`radix-nova` shadcn/ui style). Keep resource usage low—avoid heavy background polling or bloated frontend state.
 

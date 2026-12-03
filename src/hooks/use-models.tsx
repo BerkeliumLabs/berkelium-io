@@ -8,8 +8,8 @@ import {
   useState,
   type ReactNode,
 } from "react"
-import { listen } from "@tauri-apps/api/event"
 import { toast } from "sonner"
+import { listenEvent } from "@/lib/api-client"
 import {
   cancelModelJob,
   getModelJobStatus,
@@ -21,7 +21,7 @@ import {
   type ModelInfo,
   type ModelJobStatus,
   type ModelProgressEvent,
-} from "@/lib/tauri-commands"
+} from "@/lib/commands"
 
 const MAX_UI_LOG_LINES = 500
 
@@ -102,14 +102,13 @@ export function ModelsProvider({ engineState, children }: ModelsProviderProps) {
         if (active) setJob(status)
       })
       .catch(() => {
-        // Ignore outside Tauri runtime (e.g. browser preview)
+        // Ignore when backend is unavailable (e.g. Vite-only preview)
       })
 
-    const unlistenProgress = listen<ModelProgressEvent>(
-      "model:progress",
-      (event) => {
+    const unlistenProgress = listenEvent<ModelProgressEvent>(
+      "model-progress",
+      (payload) => {
         if (!active) return
-        const payload = event.payload
         setJob((prev) => {
           if (prev.job_id && prev.job_id !== payload.job_id) {
             return prev
@@ -131,11 +130,10 @@ export function ModelsProvider({ engineState, children }: ModelsProviderProps) {
       }
     )
 
-    const unlistenComplete = listen<ModelJobStatus>(
-      "model:complete",
-      (event) => {
+    const unlistenComplete = listenEvent<ModelJobStatus>(
+      "model-complete",
+      (completed) => {
         if (!active) return
-        const completed = event.payload
         setJob(completed)
 
         if (completed.state === "succeeded") {
@@ -157,8 +155,8 @@ export function ModelsProvider({ engineState, children }: ModelsProviderProps) {
 
     return () => {
       active = false
-      void unlistenProgress.then((unlisten) => unlisten())
-      void unlistenComplete.then((unlisten) => unlisten())
+      unlistenProgress()
+      unlistenComplete()
     }
   }, [refreshModels])
 

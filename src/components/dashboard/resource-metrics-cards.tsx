@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/card"
 import { Progress } from "@/components/ui/progress"
 import { formatBytes, formatPercent } from "@/lib/analytics-utils"
-import type { RuntimeMetrics } from "@/lib/tauri-commands"
+import type { RuntimeMetrics } from "@/lib/commands"
 
 interface ResourceMetricsCardsProps {
   metrics: RuntimeMetrics | null

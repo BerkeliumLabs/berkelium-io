@@ -13,7 +13,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { formatCompactNumber, formatLatencyMs } from "@/lib/analytics-utils"
-import type { AnalyticsTotals } from "@/lib/tauri-commands"
+import type { AnalyticsTotals } from "@/lib/commands"
 
 interface TodaySummaryCardsProps {
   totals: AnalyticsTotals | null

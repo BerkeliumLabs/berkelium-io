@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import {
   bootstrapPrerequisites,
   checkPrerequisites,
   ensureEngineRunning,
+  getSettings,
   type BootstrapEvent,
   type BootstrapTierState,
   type EngineStatus,
   type PrerequisiteStatus,
-} from "@/lib/tauri-commands"
+} from "@/lib/commands"
 
 export type BootstrapPhase =
   | "checking"
@@ -122,9 +122,7 @@ export function usePrerequisites() {
   const startEngine = useCallback(async () => {
     let configuredPort = 19379
     try {
-      const loaded = await invoke<{ settings: { internal_serve_port: number } }>(
-        "get_settings"
-      )
+      const loaded = await getSettings()
       configuredPort = loaded.settings.internal_serve_port
     } catch {
       // Keep default if settings cannot be read yet
