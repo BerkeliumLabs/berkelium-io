@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
 import { AlertTriangleIcon, RotateCwIcon } from "lucide-react"
 
 import { ModelDeleteDialog } from "@/components/model-delete-dialog"
@@ -10,7 +9,11 @@ import { InstalledModelsTable } from "@/components/models-installed-table"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useModels } from "@/hooks/use-models"
-import type { ModelInfo, TokenStatus } from "@/lib/tauri-commands"
+import {
+  getHfTokenStatus,
+  type ModelInfo,
+  type TokenStatus,
+} from "@/lib/commands"
 
 interface ModelsPageProps {
   onNavigate: (path: string) => void
@@ -45,12 +48,12 @@ export function ModelsPage({ onNavigate }: ModelsPageProps) {
 
   useEffect(() => {
     let active = true
-    void invoke<TokenStatus>("get_hf_token_status")
+    void getHfTokenStatus()
       .then((status) => {
         if (active) setTokenStatus(status)
       })
       .catch(() => {
-        // Ignore outside Tauri runtime
+        // Ignore when backend is unavailable
       })
     return () => {
       active = false

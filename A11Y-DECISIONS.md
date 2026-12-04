@@ -97,3 +97,17 @@
 3. **Request History Table & Pagination (`src/components/analytics/request-history-table.tsx`)**:
    - **Choice**: Render telemetry rows in a native `<table>` (`<TableCaption className="sr-only">`, `<TableHead scope="col">`, `<th scope="row">`) with `role="status"` on the page indicator and `aria-label` on Previous/Next buttons.
    - **Rationale**: Preserves native table cell/header navigation without focusable non-interactive cells (`guide-tables.md`).
+
+## Embedded Web Control Plane Pattern Choices (`001-refactor-tauri-cargo`)
+
+1. **Model File Picker + Manual Path Fallback (`src/components/model-import-card.tsx`)**:
+   - **Choice**: Pair the native OS file-picker `<Button type="button">` (`POST /api/dialog/open-file`, `aria-busy={browsing}`) with the bound `<Label htmlFor="model-import-path">` manual `<Input>` (`aria-invalid` + `aria-describedby="model-import-error"`), surfacing dialog unavailability in `<Alert role="alert">` without stacking `aria-live`.
+   - **Rationale**: Preserves full keyboard operability and ensures headless/SSH users can always complete model imports when a native OS dialog cannot open.
+
+2. **Browser Blob Log Export (`src/hooks/use-logs.ts`, `src/pages/logs.tsx`)**:
+   - **Choice**: Trigger log downloads via an ephemeral non-focusable `<a download tabIndex={-1} aria-hidden="true">` removed immediately after `.click()`, keeping export feedback in `src/pages/logs.tsx`'s standing `role="status"` region and `sonner` toast.
+   - **Rationale**: Avoids polluting keyboard focus order while preserving SC 4.1.3 status announcements and remote-browser compatibility.
+
+3. **External Chat Markdown Links (`src/components/chat-markdown.tsx`)**:
+   - **Choice**: Keep native `<a href={safeUrl} target="_blank" rel="noopener noreferrer">` with `<span className="sr-only"> (opens in new tab)</span>` and visible `:focus-visible` ring.
+   - **Rationale**: Ensures predictable new-tab behavior for screen-reader users (SC 3.2.2 / SC 2.4.4) while preserving middle-click and `noopener,noreferrer` isolation.

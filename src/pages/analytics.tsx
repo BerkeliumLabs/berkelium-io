@@ -39,7 +39,7 @@ export function AnalyticsPage({ onNavigate }: AnalyticsPageProps) {
         </h1>
         <p className="text-xs text-muted-foreground">
           Inspect historical token throughput, latency percentiles, and request
-          logs from DuckDB
+          logs from SQLite
         </p>
       </div>
 

@@ -1,60 +1,41 @@
-# Download & Installation
+# Install Berkelium
 
-Pre-built installers and binaries for Windows, macOS, and Linux are published on [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
+Berkelium is published on [crates.io](https://crates.io/crates/berkelium) as the `berkelium` Rust CLI.
 
-## Windows
+## Install with Cargo
 
-Install via `winget`:
-
-```powershell
-winget install BerkeliumLabs.BerkeliumIO
-```
-
-Or download the `*-setup.exe` (NSIS) or `.msi` installer from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
-
-::: info Windows SmartScreen
-Releases are currently unsigned. If Windows SmartScreen prompts on first launch, select **More info → Run anyway**.
-:::
-
-## macOS
-
-Install via Homebrew Cask:
+With Rust and Cargo installed, run:
 
 ```sh
-brew install --cask berkeliumlabs/tap/berkelium-io
+cargo install berkelium
 ```
 
-Or download the `.dmg` for your architecture (`aarch64` for Apple Silicon, `x64` for Intel) from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
-
-::: info macOS Gatekeeper
-Releases are currently unsigned. If macOS reports that the app is damaged or from an unidentified developer after dragging `berkelium-io.app` to `/Applications`, clear the quarantine attribute:
+Confirm that the executable is available:
 
 ```sh
-xattr -cr /Applications/berkelium-io.app
+berkelium --version
+berkelium --help
 ```
-:::
 
-## Linux
+## Install a prebuilt binary
 
-Download the package for your distribution from [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest):
+If you prefer not to compile the crate locally, install a release binary with [`cargo-binstall`](https://github.com/cargo-bins/cargo-binstall):
 
-- **AppImage** (universal):
-  ```sh
-  chmod +x berkelium-io_*.AppImage
-  ./berkelium-io_*.AppImage
-  ```
-- **Debian / Ubuntu** (`.deb`):
-  ```sh
-  sudo dpkg -i berkelium-io_*.deb
-  ```
-- **Fedora / RHEL** (`.rpm`):
-  ```sh
-  sudo rpm -i berkelium-io_*.rpm
-  ```
+```sh
+cargo binstall berkelium
+```
 
-## Verify Checksums
+Prebuilt release archives are also available on [GitHub Releases](https://github.com/BerkeliumLabs/berkelium-io/releases/latest).
 
-Every release includes a `SHA256SUMS.txt` file. Verify your downloaded installer before running it:
+## LiteRT-LM runtime
+
+Berkelium runs Google's `litert-lm` engine. The default `berkelium` command opens the local web control plane, which can help install the runtime. CLI commands such as `berkelium list`, `berkelium pull`, and `berkelium serve` require the LiteRT-LM prerequisites to be available.
+
+Install `uv` and use it to provide Python 3.11 or newer and `litert-lm`, or start `berkelium` and use the setup controls in the web interface. See the [quick start](/guide/getting-started) for the first-run workflow.
+
+## Verify release archives
+
+GitHub release archives include a `SHA256SUMS.txt` file. After downloading an archive and the checksum file into the same directory, verify the archive with:
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing

@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react"
-import { invoke } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
+import { listenEvent } from "@/lib/api-client"
+import {
+  getProxyStatus,
+  type ProxyLifecycleState,
+  type ProxyStatus,
+} from "@/lib/commands"
 
-export type ProxyLifecycleState = "Stopped" | "Running" | "Error"
-
-export interface ProxyStatus {
-  state: ProxyLifecycleState
-  port: number
-  error: string | null
-}
+export type { ProxyLifecycleState, ProxyStatus }
 
 const DEFAULT_PROXY_STATUS: ProxyStatus = {
   state: "Stopped",
@@ -27,21 +25,21 @@ export function useProxyStatus() {
   useEffect(() => {
     let active = true
 
-    void invoke<ProxyStatus>("get_proxy_status")
+    void getProxyStatus()
       .then((status) => {
         if (active) setProxyStatus(status)
       })
       .catch(() => {
-        // Ignore outside Tauri runtime (e.g. Vite browser preview)
+        // Ignore when backend is unavailable (e.g. Vite-only preview)
       })
 
-    const unlistenPromise = listen<ProxyStatus>("proxy-status", (event) => {
-      if (active) setProxyStatus(event.payload)
+    const unlisten = listenEvent<ProxyStatus>("proxy-status", (payload) => {
+      if (active) setProxyStatus(payload)
     })
 
     return () => {
       active = false
-      void unlistenPromise.then((unlisten) => unlisten())
+      unlisten()
     }
   }, [])
 

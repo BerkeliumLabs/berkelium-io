@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import type { LogFilterState } from "@/lib/log-format"
-import type { LogLevel, LogSource } from "@/lib/tauri-commands"
+import type { LogLevel, LogSource } from "@/lib/commands"
 
 const LOG_LEVELS: { value: LogLevel; label: string }[] = [
   { value: "debug", label: "DEBUG" },

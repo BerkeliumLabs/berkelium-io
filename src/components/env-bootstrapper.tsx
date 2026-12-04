@@ -114,7 +114,7 @@ export function EnvironmentBootstrapper({
             </CardTitle>
             <CardDescription className="max-w-[65ch]">
               LiteRT-LM requires <span className="font-mono">uv</span>, Python
-              3.10+, and the <span className="font-mono">litert-lm</span> CLI
+              3.11+, and the <span className="font-mono">litert-lm</span> CLI
               before the local engine can start.
             </CardDescription>
           </CardHeader>
@@ -245,7 +245,7 @@ export function EnvironmentBootstrapper({
                 {logs.length === 0 ? (
                   <p className="font-mono text-xs text-muted-foreground">
                     {phase === "checking"
-                      ? "Probing uv, Python >= 3.10, and litert-lm..."
+                      ? "Probing uv, Python >= 3.11, and litert-lm..."
                       : "Waiting for installer output..."}
                   </p>
                 ) : (

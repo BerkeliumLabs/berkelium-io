@@ -1,4 +1,4 @@
-import type { LogEntry, LogLevel, LogSource } from "@/lib/tauri-commands"
+import type { LogEntry, LogLevel, LogSource } from "@/lib/commands"
 
 export const MAX_LOG_ENTRIES = 5000
 

@@ -5,7 +5,7 @@ import {
   toLocalDateString,
   type DateRangePreset,
 } from "@/lib/analytics-utils"
-import { getAnalytics, type AnalyticsResult } from "@/lib/tauri-commands"
+import { getAnalytics, type AnalyticsResult } from "@/lib/commands"
 
 const DEFAULT_PAGE_SIZE = 20
 

@@ -1,9 +1,9 @@
 import { defineConfig } from "vitepress";
 
 export default defineConfig({
-  title: "Berkelium IO",
+  title: "Berkelium CLI",
   description:
-    "Lightweight desktop control plane for running AI models locally with Google AI Edge LiteRT-LM.",
+    "Rust CLI for installing and managing LiteRT-LM models and serving them through a local OpenAI-compatible API.",
   base: "/",
   cleanUrls: true,
   lastUpdated: true,
@@ -11,13 +11,13 @@ export default defineConfig({
   head: [
     ["link", { rel: "icon", type: "image/png", href: "/app-icon.png" }],
     ["meta", { property: "og:type", content: "website" }],
-    ["meta", { property: "og:title", content: "Berkelium IO" }],
+    ["meta", { property: "og:title", content: "Berkelium CLI" }],
     [
       "meta",
       {
         property: "og:description",
         content:
-          "Lightweight desktop control plane for running AI models locally with Google AI Edge LiteRT-LM.",
+          "Rust CLI for installing and managing LiteRT-LM models and serving them through a local OpenAI-compatible API.",
       },
     ],
     ["meta", { property: "og:url", content: "https://berkelium.io" }],
@@ -29,11 +29,11 @@ export default defineConfig({
 
   themeConfig: {
     logo: "/app-icon.png",
-    siteTitle: "Berkelium IO",
+    siteTitle: "Berkelium CLI",
 
     nav: [
-      { text: "Download", link: "/download" },
-      { text: "Guide", link: "/guide/getting-started" },
+      { text: "Install", link: "/download" },
+      { text: "CLI Guide", link: "/guide/getting-started" },
       { text: "Architecture", link: "/architecture/overview" },
       { text: "Local API", link: "/api/openai-proxy" },
       {
@@ -46,9 +46,9 @@ export default defineConfig({
       {
         text: "Getting Started",
         items: [
-          { text: "Download & Install", link: "/download" },
-          { text: "Quick Start", link: "/guide/getting-started" },
-          { text: "App Features", link: "/guide/features" },
+          { text: "Install Berkelium", link: "/download" },
+          { text: "CLI Quick Start", link: "/guide/getting-started" },
+          { text: "CLI Capabilities", link: "/guide/features" },
         ],
       },
       {
@@ -78,7 +78,7 @@ export default defineConfig({
     },
 
     footer: {
-      message: "Built by BerkeliumLabs for Google AI Edge LiteRT-LM.",
+      message: "A Rust CLI for Google's LiteRT-LM engine.",
       copyright: "Copyright © 2026 BerkeliumLabs",
     },
   },

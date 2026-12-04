@@ -1,8 +1,8 @@
 # OpenAI-Compatible Proxy
 
-When `litert-lm serve` is running through Berkelium IO, the Rust HTTP proxy exposes OpenAI-compatible endpoints locally (default `http://127.0.0.1:9379/v1`).
+Start the headless runtime with `berkelium serve` or start serving from the browser control plane. Berkelium's Rust proxy then exposes OpenAI-compatible endpoints at `http://127.0.0.1:9379/v1` by default.
 
-All requests routed through the proxy — whether from the built-in **Chat** / **Embeddings** views or external tools — are automatically recorded in **Analytics** (`prompt_tokens`, `completion_tokens`, `total_tokens`, latency, and model ID).
+The proxy records usage for requests routed through it, including token counts, latency, and model ID.
 
 ## Supported Endpoints
 

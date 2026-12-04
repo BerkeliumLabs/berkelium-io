@@ -9,7 +9,7 @@ import { TodaySummaryCards } from "@/components/dashboard/today-summary-cards"
 import { useModels } from "@/hooks/use-models"
 import { useRuntimeMetrics } from "@/hooks/use-runtime-metrics"
 import { getDateRangeForPreset } from "@/lib/analytics-utils"
-import { getAnalytics, type AnalyticsTotals } from "@/lib/tauri-commands"
+import { getAnalytics, type AnalyticsTotals } from "@/lib/commands"
 
 interface DashboardPageProps {
   onNavigate: (path: string) => void
@@ -88,7 +88,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
       {metrics?.duckdb.state === "Error" && (
         <Alert variant="destructive" role="alert">
-          <AlertTitle>DuckDB telemetry store error</AlertTitle>
+          <AlertTitle>Analytics telemetry store error</AlertTitle>
           <AlertDescription>
             {metrics.duckdb.error ??
               "Analytics database failed to initialize on startup."}

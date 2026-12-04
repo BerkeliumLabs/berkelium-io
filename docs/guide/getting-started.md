@@ -1,27 +1,45 @@
-# Quick Start
+# CLI Quick Start
 
-Berkelium IO wraps Google AI Edge's `litert-lm` CLI in a lightweight Tauri v2 desktop control plane so you can install the engine, manage `.litertlm` models, and run a local OpenAI-compatible server without juggling terminal windows.
+Berkelium is a Rust command-line tool for managing Google's LiteRT-LM engine and serving local models. Install it with Cargo or `cargo-binstall` using the [installation guide](/download).
 
-## Prerequisites
+## Prepare LiteRT-LM
 
-- **Operating System**: Windows 10/11 (x64), macOS (Apple Silicon or Intel), or Linux (x64).
-- **Python Environment**: Python `>= 3.10` or `uv` (Berkelium IO detects your environment and can install `litert-lm` on demand).
+The model and serving commands need `litert-lm` and its Python 3.11+ runtime. With `uv` installed, set up the runtime with:
 
-## 1. Install and Launch
+```sh
+uv python install 3.11
+uv tool install --python 3.11 litert-lm
+```
 
-Install Berkelium IO using the instructions on the [Download](/download) page and launch the desktop app.
+Or run `berkelium` to open the local web control plane and use its setup flow.
 
-On first launch, the **Environment Bootstrapper** checks whether `litert-lm` and `uv` / Python `>= 3.10` are available on your system. If `litert-lm` is missing, you can install it directly from the bootstrapper or from **Settings**.
+## Run a command
 
-## 2. Pull or Import a Model
+```sh
+# Open the local web control plane
+berkelium
 
-1. Open **Models** (`/models`) from the sidebar.
-2. Pull a model from Hugging Face (configure a Hugging Face token in **Settings** if pulling gated repositories) or import an existing local `.litertlm` file.
-3. Choose the default hardware backend (`cpu`, `gpu`, or `npu`) in **Settings** or per model configuration.
+# Start the engine and local API proxy without opening the web interface
+berkelium serve
 
-## 3. Start the Local Server & Chat
+# List installed models
+berkelium list
+```
 
-1. Start `litert-lm serve` from the **Dashboard** (`/`) or top-level server controls.
-2. Open **Chat** (`/chat`) to run streaming conversations against the active model, or connect any OpenAI-compatible client to `http://127.0.0.1:9379/v1`.
+`berkelium serve` runs until you stop it with Ctrl+C. Its proxy listens on `127.0.0.1:9379` by default.
 
-See [OpenAI-Compatible Proxy](/api/openai-proxy) for endpoint details.
+## Manage models
+
+Pull a model from Hugging Face, optionally selecting a file and assigning a local alias:
+
+```sh
+berkelium pull litert-community/gemma-4-E2B-it-litert-lm --file gemma-4-E2B-it.litertlm --alias gemma
+```
+
+Remove a model by its installed model ID:
+
+```sh
+berkelium rm gemma
+```
+
+Run `berkelium --help` or `berkelium <command> --help` to see the available options. For API request examples, see the [OpenAI-compatible proxy guide](/api/openai-proxy).

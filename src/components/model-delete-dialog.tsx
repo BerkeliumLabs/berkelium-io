@@ -8,7 +8,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import type { ModelInfo } from "@/lib/tauri-commands"
+import type { ModelInfo } from "@/lib/commands"
 
 interface ModelDeleteDialogProps {
   model: ModelInfo | null
