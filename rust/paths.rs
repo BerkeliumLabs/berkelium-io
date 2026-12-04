@@ -21,7 +21,7 @@ impl AppPaths {
         Some(Self {
             app_dir: app_dir.clone(),
             settings: app_dir.join("settings.json"),
-            analytics_database: app_dir.join("analytics.duckdb"),
+            analytics_database: app_dir.join("analytics.db"),
             litert_config,
             litert_config_managed,
         })

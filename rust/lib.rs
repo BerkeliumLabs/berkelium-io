@@ -83,7 +83,7 @@ pub async fn init_app(start_proxy: bool) -> Arc<AppState> {
                     Some(arc)
                 }
                 Err(err) => {
-                    eprintln!("[startup] DuckDB unavailable: {err}");
+                    eprintln!("[startup] SQLite analytics unavailable: {err}");
                     *state
                         .duckdb_status
                         .lock()

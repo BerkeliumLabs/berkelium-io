@@ -88,7 +88,7 @@ export function DashboardPage({ onNavigate }: DashboardPageProps) {
 
       {metrics?.duckdb.state === "Error" && (
         <Alert variant="destructive" role="alert">
-          <AlertTitle>DuckDB telemetry store error</AlertTitle>
+          <AlertTitle>Analytics telemetry store error</AlertTitle>
           <AlertDescription>
             {metrics.duckdb.error ??
               "Analytics database failed to initialize on startup."}

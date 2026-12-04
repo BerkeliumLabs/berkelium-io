@@ -4,8 +4,10 @@ use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
-use duckdb::{Connection, params, params_from_iter, types::Value};
+use chrono::{DateTime, NaiveDateTime, Utc};
+use rusqlite::{Connection, params, params_from_iter, types::Value};
+#[cfg(test)]
+use rusqlite::OpenFlags;
 use serde::{Deserialize, Serialize};
 
 use crate::state::AppState;
@@ -91,14 +93,23 @@ enum WriterMsg {
 }
 
 pub struct AnalyticsStore {
-    _primary_conn: Mutex<Connection>,
     read_conn: Mutex<Connection>,
     writer_tx: SyncSender<WriterMsg>,
     writer_handle: Mutex<Option<JoinHandle<()>>>,
 }
 
+fn configure_conn(conn: &Connection, enable_wal: bool) -> Result<(), String> {
+    let pragmas = if enable_wal {
+        "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;"
+    } else {
+        "PRAGMA busy_timeout = 5000;"
+    };
+    conn.execute_batch(pragmas)
+        .map_err(|e| format!("failed to configure SQLite pragmas: {e}"))
+}
+
 impl AnalyticsStore {
-    /// Opens (or creates) the DuckDB database at `db_path`, initializes the
+    /// Opens (or creates) the SQLite database at `db_path`, initializes the
     /// `request_telemetry` schema, and spawns the dedicated writer thread.
     pub fn open(db_path: &Path) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
@@ -110,37 +121,52 @@ impl AnalyticsStore {
             })?;
         }
 
-        let conn = Connection::open(db_path)
-            .map_err(|e| format!("failed to open DuckDB at `{}`: {e}", db_path.display()))?;
-        Self::from_connection(conn)
+        let write_conn = Connection::open(db_path)
+            .map_err(|e| format!("failed to open SQLite at `{}`: {e}", db_path.display()))?;
+        configure_conn(&write_conn, true)?;
+        init_schema(&write_conn)?;
+
+        let read_conn = Connection::open(db_path).map_err(|e| {
+            format!(
+                "failed to open SQLite read connection at `{}`: {e}",
+                db_path.display()
+            )
+        })?;
+        configure_conn(&read_conn, false)?;
+
+        Self::spawn_writer(write_conn, read_conn)
     }
 
-    /// Opens an in-memory DuckDB store for unit tests.
+    /// Opens a shared-cache in-memory SQLite store for unit tests.
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self, String> {
-        let conn = Connection::open_in_memory()
-            .map_err(|e| format!("failed to open in-memory DuckDB: {e}"))?;
-        Self::from_connection(conn)
+        let uri = format!(
+            "file:memdb_{}?mode=memory&cache=shared",
+            uuid::Uuid::new_v4()
+        );
+        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
+            | OpenFlags::SQLITE_OPEN_CREATE
+            | OpenFlags::SQLITE_OPEN_URI;
+        let write_conn = Connection::open_with_flags(&uri, flags)
+            .map_err(|e| format!("failed to open in-memory SQLite: {e}"))?;
+        configure_conn(&write_conn, false)?;
+        init_schema(&write_conn)?;
+
+        let read_conn = Connection::open_with_flags(&uri, flags)
+            .map_err(|e| format!("failed to open in-memory SQLite read connection: {e}"))?;
+        configure_conn(&read_conn, false)?;
+
+        Self::spawn_writer(write_conn, read_conn)
     }
 
-    fn from_connection(conn: Connection) -> Result<Self, String> {
-        init_schema(&conn)?;
-
-        let write_conn = conn
-            .try_clone()
-            .map_err(|e| format!("failed to clone DuckDB write connection: {e}"))?;
-        let read_conn = conn
-            .try_clone()
-            .map_err(|e| format!("failed to clone DuckDB read connection: {e}"))?;
-
+    fn spawn_writer(write_conn: Connection, read_conn: Connection) -> Result<Self, String> {
         let (writer_tx, writer_rx) = mpsc::sync_channel::<WriterMsg>(WRITER_CHANNEL_CAPACITY);
         let handle = thread::Builder::new()
-            .name("duckdb-writer".to_string())
+            .name("sqlite-writer".to_string())
             .spawn(move || writer_loop(write_conn, writer_rx))
-            .map_err(|e| format!("failed to spawn DuckDB writer thread: {e}"))?;
+            .map_err(|e| format!("failed to spawn SQLite writer thread: {e}"))?;
 
         Ok(Self {
-            _primary_conn: Mutex::new(conn),
             read_conn: Mutex::new(read_conn),
             writer_tx,
             writer_handle: Mutex::new(Some(handle)),
@@ -261,11 +287,11 @@ fn build_where_clause(filters: &AnalyticsFilters) -> (String, Vec<Value>) {
     let mut values = Vec::new();
 
     if let Some(start) = filters.start_date.as_deref().filter(|s| !s.trim().is_empty()) {
-        clauses.push("timestamp >= CAST(? AS TIMESTAMP)".to_string());
+        clauses.push("timestamp >= ?".to_string());
         values.push(Value::Text(normalize_bound(start, false)));
     }
     if let Some(end) = filters.end_date.as_deref().filter(|s| !s.trim().is_empty()) {
-        clauses.push("timestamp <= CAST(? AS TIMESTAMP)".to_string());
+        clauses.push("timestamp <= ?".to_string());
         values.push(Value::Text(normalize_bound(end, true)));
     }
     if let Some(model) = filters.model.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -300,8 +326,6 @@ pub fn query_analytics_with_conn(
             COALESCE(SUM(total_tokens), 0),
             COALESCE(AVG(latency_ms), 0.0),
             COALESCE(AVG(CASE WHEN status_code >= 400 THEN 1.0 ELSE 0.0 END), 0.0),
-            COALESCE(approx_quantile(latency_ms, 0.50), 0.0),
-            COALESCE(approx_quantile(latency_ms, 0.95), 0.0),
             COALESCE(SUM(CASE WHEN latency_ms < 100.0 THEN 1 ELSE 0 END), 0),
             COALESCE(SUM(CASE WHEN latency_ms >= 100.0 AND latency_ms < 500.0 THEN 1 ELSE 0 END), 0),
             COALESCE(SUM(CASE WHEN latency_ms >= 500.0 AND latency_ms < 1000.0 THEN 1 ELSE 0 END), 0),
@@ -310,7 +334,7 @@ pub fn query_analytics_with_conn(
             COALESCE(SUM(CASE WHEN latency_ms >= 10000.0 THEN 1 ELSE 0 END), 0)
          FROM request_telemetry {where_sql}"
     );
-    let (totals, latency_percentiles, latency_histogram) = conn
+    let (totals, latency_histogram) = conn
         .query_row(&summary_sql, params_from_iter(base_params.iter()), |r| {
             let totals = AnalyticsTotals {
                 requests: r.get(0)?,
@@ -320,23 +344,19 @@ pub fn query_analytics_with_conn(
                 avg_latency_ms: r.get(4)?,
                 error_rate: r.get(5)?,
             };
-            let percentiles = LatencyPercentiles {
-                p50_ms: r.get(6)?,
-                p95_ms: r.get(7)?,
-            };
             let counts = [
+                r.get::<_, i64>(6)?,
+                r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, i64>(9)?,
                 r.get::<_, i64>(10)?,
                 r.get::<_, i64>(11)?,
-                r.get::<_, i64>(12)?,
-                r.get::<_, i64>(13)?,
             ];
             let mut histogram = empty_latency_histogram();
             for (bucket, count) in histogram.iter_mut().zip(counts) {
                 bucket.count = count;
             }
-            Ok((totals, percentiles, histogram))
+            Ok((totals, histogram))
         })
         .map_err(|e| format!("analytics summary query failed: {e}"))?;
 
@@ -356,14 +376,19 @@ pub fn query_analytics_with_conn(
         });
     }
 
-    let gran = if should_use_hourly_buckets(filters) {
-        "hour"
+    let latency_percentiles = LatencyPercentiles {
+        p50_ms: query_quantile(conn, &where_sql, &base_params, total_rows, 0.50)?,
+        p95_ms: query_quantile(conn, &where_sql, &base_params, total_rows, 0.95)?,
+    };
+
+    let bucket_expr = if should_use_hourly_buckets(filters) {
+        "strftime('%Y-%m-%dT%H:00:00Z', timestamp)"
     } else {
-        "day"
+        "strftime('%Y-%m-%dT00:00:00Z', timestamp)"
     };
     let buckets_sql = format!(
         "SELECT
-            strftime(date_trunc('{gran}', timestamp), '%Y-%m-%dT%H:%M:%SZ'),
+            {bucket_expr},
             COUNT(*),
             COALESCE(SUM(prompt_tokens), 0),
             COALESCE(SUM(completion_tokens), 0),
@@ -396,13 +421,13 @@ pub fn query_analytics_with_conn(
     let offset = (safe_page - 1) * safe_size;
 
     let mut row_params = base_params;
-    row_params.push(Value::BigInt(safe_size));
-    row_params.push(Value::BigInt(offset));
+    row_params.push(Value::Integer(safe_size));
+    row_params.push(Value::Integer(offset));
 
     let rows_sql = format!(
         "SELECT
             id,
-            strftime(timestamp, '%Y-%m-%dT%H:%M:%S.%fZ'),
+            timestamp,
             endpoint,
             model,
             status_code,
@@ -424,8 +449,11 @@ pub fn query_analytics_with_conn(
     let row_iter = row_stmt
         .query_map(params_from_iter(row_params.iter()), |r| {
             let ts_str: String = r.get(1)?;
-            let timestamp = chrono::DateTime::parse_from_rfc3339(&ts_str)
-                .map(|dt| dt.with_timezone(&Utc))
+            let timestamp = NaiveDateTime::parse_from_str(&ts_str, "%Y-%m-%d %H:%M:%S%.f")
+                .map(|ndt| DateTime::<Utc>::from_naive_utc_and_offset(ndt, Utc))
+                .or_else(|_| {
+                    DateTime::parse_from_rfc3339(&ts_str).map(|dt| dt.with_timezone(&Utc))
+                })
                 .unwrap_or_else(|_| Utc::now());
             Ok(RequestTelemetry {
                 id: r.get(0)?,
@@ -460,6 +488,28 @@ pub fn query_analytics_with_conn(
         available_models,
         available_endpoints,
     })
+}
+
+fn query_quantile(
+    conn: &Connection,
+    where_sql: &str,
+    base_params: &[Value],
+    total_rows: i64,
+    quantile: f64,
+) -> Result<f64, String> {
+    if total_rows <= 0 {
+        return Ok(0.0);
+    }
+    let offset = (((total_rows - 1) as f64) * quantile)
+        .round()
+        .clamp(0.0, (total_rows - 1) as f64) as i64;
+    let mut params = base_params.to_vec();
+    params.push(Value::Integer(offset));
+    let sql = format!(
+        "SELECT latency_ms FROM request_telemetry {where_sql} ORDER BY latency_ms ASC LIMIT 1 OFFSET ?"
+    );
+    conn.query_row(&sql, params_from_iter(params.iter()), |r| r.get(0))
+        .map_err(|e| format!("quantile query failed: {e}"))
 }
 
 fn empty_latency_histogram() -> Vec<LatencyHistogramBucket> {
@@ -561,21 +611,22 @@ fn init_schema(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         r#"
         CREATE TABLE IF NOT EXISTS request_telemetry (
-            id VARCHAR PRIMARY KEY,
-            timestamp TIMESTAMP NOT NULL,
-            endpoint VARCHAR NOT NULL,
-            model VARCHAR,
+            id TEXT PRIMARY KEY,
+            timestamp TEXT NOT NULL,
+            endpoint TEXT NOT NULL,
+            model TEXT,
             status_code INTEGER NOT NULL,
-            latency_ms DOUBLE NOT NULL,
-            ttft_ms DOUBLE,
-            prompt_tokens BIGINT DEFAULT 0,
-            completion_tokens BIGINT DEFAULT 0,
-            total_tokens BIGINT DEFAULT 0,
-            is_streaming BOOLEAN NOT NULL,
-            client_type VARCHAR DEFAULT 'external',
-            error_message VARCHAR
+            latency_ms REAL NOT NULL,
+            ttft_ms REAL,
+            prompt_tokens INTEGER DEFAULT 0,
+            completion_tokens INTEGER DEFAULT 0,
+            total_tokens INTEGER DEFAULT 0,
+            is_streaming INTEGER NOT NULL,
+            client_type TEXT DEFAULT 'external',
+            error_message TEXT
         );
         CREATE INDEX IF NOT EXISTS idx_telemetry_ts ON request_telemetry(timestamp);
+        CREATE INDEX IF NOT EXISTS idx_telemetry_latency ON request_telemetry(latency_ms);
         "#,
     )
     .map_err(|e| format!("failed to initialize request_telemetry schema: {e}"))
@@ -654,7 +705,7 @@ fn insert_batch(conn: &Connection, rows: &[RequestTelemetry]) -> Result<(), Stri
                 "INSERT INTO request_telemetry (
                     id, timestamp, endpoint, model, status_code, latency_ms, ttft_ms,
                     prompt_tokens, completion_tokens, total_tokens, is_streaming, client_type, error_message
-                ) VALUES (?, CAST(? AS TIMESTAMP), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .map_err(|e| format!("prepare insert failed: {e}"))?;
 
@@ -716,7 +767,7 @@ mod tests {
     #[test]
     fn open_creates_parent_directories_and_records_rows() {
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("nested").join("io").join("analytics.duckdb");
+        let db_path = dir.path().join("nested").join("io").join("analytics.db");
         assert!(!db_path.parent().unwrap().exists());
 
         let store = AnalyticsStore::open(&db_path).unwrap();
@@ -857,10 +908,15 @@ mod tests {
         {
             let conn = store.read_connection().lock().unwrap();
             conn.execute_batch(
-                "INSERT INTO request_telemetry
+                "WITH RECURSIVE cnt(i) AS (
+                    SELECT 0
+                    UNION ALL
+                    SELECT i + 1 FROM cnt WHERE i < 99999
+                 )
+                 INSERT INTO request_telemetry
                  SELECT
-                    'id-' || i::VARCHAR,
-                    TIMESTAMP '2026-11-01 00:00:00' + (i % 1000) * INTERVAL '1 minute',
+                    'id-' || i,
+                    strftime('%Y-%m-%d %H:%M:%f', '2026-11-01 00:00:00', '+' || (i % 1000) || ' minutes'),
                     '/v1/chat/completions',
                     CASE WHEN i % 2 = 0 THEN 'gemma-3' ELSE 'qwen-2.5' END,
                     200,
@@ -869,10 +925,10 @@ mod tests {
                     10,
                     20,
                     30,
-                    true,
+                    1,
                     'external',
                     NULL
-                 FROM range(100000) t(i);",
+                 FROM cnt;",
             )
             .unwrap();
         }

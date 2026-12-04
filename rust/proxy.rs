@@ -1024,7 +1024,7 @@ mod tests {
 
         let (upstream_port, upstream_handle) = spawn_stub_upstream(stub).await;
         let dir = tempfile::tempdir().unwrap();
-        let db_path = dir.path().join("analytics.duckdb");
+        let db_path = dir.path().join("analytics.db");
         let store = Arc::new(AnalyticsStore::open(&db_path).unwrap());
 
         let controller = ProxyController::new(upstream_port);
