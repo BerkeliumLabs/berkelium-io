@@ -1,23 +1,23 @@
 [package]
-name = "berkelium-io"
-version = "0.2.0"
+name = "berkelium"
+version = "0.1.0"
 description = "Lightweight local AI control plane and CLI for running models with LiteRT-LM"
 authors = ["BerkeliumLabs"]
 license = "MIT"
 readme = "README.md"
 repository = "https://github.com/BerkeliumLabs/berkelium-io"
 homepage = "https://github.com/BerkeliumLabs/berkelium-io"
-keywords = ["litert", "ai", "llm", "cli", "cargo-subcommand"]
-categories = ["command-line-utilities", "development-tools::cargo-plugins"]
+keywords = ["litert", "ai", "llm", "cli"]
+categories = ["command-line-utilities"]
 edition = "2024"
 include = ["/rust/**/*", "/dist/**/*", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
-name = "berkelium_io_lib"
+name = "berkelium"
 path = "rust/lib.rs"
 
 [[bin]]
-name = "cargo-berkelium"
+name = "berkelium"
 path = "rust/main.rs"
 
 [dependencies]

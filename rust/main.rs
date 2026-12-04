@@ -1,18 +1,17 @@
-use std::ffi::OsString;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use clap::{Parser, Subcommand};
 
-use berkelium_io_lib::events::ServerEvent;
-use berkelium_io_lib::state::ModelJobState;
-use berkelium_io_lib::{init_app, litert, models, prereqs, server, shutdown_app};
+use berkelium::events::ServerEvent;
+use berkelium::state::ModelJobState;
+use berkelium::{init_app, litert, models, prereqs, server, shutdown_app};
 
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(
-    name = "cargo-berkelium",
-    bin_name = "cargo berkelium",
+    name = "berkelium",
+    bin_name = "berkelium",
     version,
     about = "Lightweight local AI control plane and CLI for LiteRT-LM"
 )]
@@ -49,18 +48,6 @@ enum Command {
     Rm { model_id: String },
 }
 
-fn normalize_cargo_subcommand_args<I, T>(args: I) -> Vec<OsString>
-where
-    I: IntoIterator<Item = T>,
-    T: Into<OsString>,
-{
-    let mut raw: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    if raw.get(1).and_then(|s| s.to_str()) == Some("berkelium") {
-        raw.remove(1);
-    }
-    raw
-}
-
 async fn shutdown_signal() {
     #[cfg(unix)]
     {
@@ -79,11 +66,11 @@ async fn shutdown_signal() {
     }
 }
 
-async fn ensure_cli_prereqs(state: &berkelium_io_lib::state::AppState) -> Result<(), String> {
+async fn ensure_cli_prereqs(state: &berkelium::state::AppState) -> Result<(), String> {
     let status = prereqs::check_prerequisites(state).await?;
     if !status.all_satisfied {
         return Err(
-            "LiteRT-LM prerequisites are not satisfied. Run `cargo berkelium` to bootstrap via the web UI or install `uv` + `litert-lm`.".to_string(),
+            "LiteRT-LM prerequisites are not satisfied. Run `berkelium` to bootstrap via the web UI or install `uv` + `litert-lm`.".to_string(),
         );
     }
     Ok(())
@@ -230,8 +217,7 @@ async fn run_rm(model_id: String) -> Result<(), String> {
 
 #[tokio::main]
 async fn main() {
-    let args = normalize_cargo_subcommand_args(std::env::args_os());
-    let cli = Cli::parse_from(args);
+    let cli = Cli::parse();
 
     let res = match cli.command {
         None | Some(Command::Gui) => run_gui(cli.ui_port, cli.no_open).await,
@@ -256,20 +242,17 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
-        let normalized = normalize_cargo_subcommand_args(args.iter().copied());
-        Cli::try_parse_from(normalized)
+        Cli::try_parse_from(args.iter().copied())
     }
 
     #[test]
-    fn parses_both_cargo_and_direct_gui_invocations() {
-        let via_cargo = parse(&["cargo-berkelium", "berkelium"]).unwrap();
-        let direct = parse(&["cargo-berkelium"]).unwrap();
-        assert_eq!(via_cargo, direct);
-        assert_eq!(via_cargo.command, None);
-        assert_eq!(via_cargo.ui_port, 4173);
-        assert!(!via_cargo.no_open);
+    fn parses_direct_invocation_and_global_options() {
+        let direct = parse(&["berkelium"]).unwrap();
+        assert_eq!(direct.command, None);
+        assert_eq!(direct.ui_port, 4173);
+        assert!(!direct.no_open);
 
-        let custom = parse(&["cargo-berkelium", "berkelium", "--ui-port", "0", "--no-open"]).unwrap();
+        let custom = parse(&["berkelium", "--ui-port", "0", "--no-open"]).unwrap();
         assert_eq!(custom.ui_port, 0);
         assert!(custom.no_open);
     }
@@ -277,20 +260,15 @@ mod tests {
     #[test]
     fn parses_all_cli_subcommands_and_rejects_missing_args() {
         assert_eq!(
-            parse(&["cargo-berkelium", "berkelium", "serve"]).unwrap().command,
+            parse(&["berkelium", "serve"]).unwrap().command,
             Some(Command::Serve)
         );
         assert_eq!(
-            parse(&["cargo-berkelium", "serve"]).unwrap().command,
-            Some(Command::Serve)
-        );
-        assert_eq!(
-            parse(&["cargo-berkelium", "berkelium", "list"]).unwrap().command,
+            parse(&["berkelium", "list"]).unwrap().command,
             Some(Command::List)
         );
         assert_eq!(
             parse(&[
-                "cargo-berkelium",
                 "berkelium",
                 "pull",
                 "litert-community/gemma",
@@ -308,13 +286,13 @@ mod tests {
             })
         );
         assert_eq!(
-            parse(&["cargo-berkelium", "berkelium", "rm", "gemma"]).unwrap().command,
+            parse(&["berkelium", "rm", "gemma"]).unwrap().command,
             Some(Command::Rm {
                 model_id: "gemma".to_string(),
             })
         );
 
-        assert!(parse(&["cargo-berkelium", "berkelium", "pull"]).is_err());
-        assert!(parse(&["cargo-berkelium", "berkelium", "unknown"]).is_err());
+        assert!(parse(&["berkelium", "pull"]).is_err());
+        assert!(parse(&["berkelium", "unknown"]).is_err());
     }
 }

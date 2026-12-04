@@ -167,7 +167,7 @@ jobs:
       - name: Rust cache
         uses: swatinem/rust-cache@v2
 
-      - name: Build cargo-berkelium
+      - name: Build berkelium
         run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Package archive
@@ -179,13 +179,13 @@ jobs:
           FMT: ${{ matrix.fmt }}
         run: |
           mkdir -p release-archives
-          BIN="target/${TARGET}/release/cargo-berkelium${EXT}"
+          BIN="target/${TARGET}/release/berkelium${EXT}"
           if [[ "$FMT" == "zip" ]]; then
-            ARCHIVE="release-archives/berkelium-io-${VERSION}-${TARGET}.zip"
+            ARCHIVE="release-archives/berkelium-${VERSION}-${TARGET}.zip"
             7z a "$ARCHIVE" "./${BIN}"
           else
-            ARCHIVE="release-archives/berkelium-io-${VERSION}-${TARGET}.tar.gz"
-            tar -czf "$ARCHIVE" -C "target/${TARGET}/release" "cargo-berkelium${EXT}"
+            ARCHIVE="release-archives/berkelium-${VERSION}-${TARGET}.tar.gz"
+            tar -czf "$ARCHIVE" -C "target/${TARGET}/release" "berkelium${EXT}"
           fi
 
       - name: Upload archive to draft release

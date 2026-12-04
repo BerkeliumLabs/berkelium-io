@@ -4,18 +4,18 @@
 
 ## Overview
 - **Project**: berkelium-io
-- **Type**: Standalone Rust CLI (`cargo-berkelium`) + Embedded Web Control Plane for Google AI Edge LiteRT-LM
+- **Type**: Standalone Rust CLI (`berkelium`) + Embedded Web Control Plane for Google AI Edge LiteRT-LM
 - **Primary Language/Runtime**: TypeScript / React 19 (Vite + Tailwind CSS v4 + shadcn/ui) frontend embedded via `rust-embed`; Rust (Edition 2024, Tokio, Axum) backend orchestrating the `litert-lm` CLI (`uv` / Python >= 3.11).
 
 ## Commands
 - **Install (Frontend)**: `pnpm install`
-- **Dev (Two-terminal)**: `cargo run -- berkelium --no-open` (Control-Plane on `:4173`) + `pnpm dev` (Vite HMR on `:1420` proxying `/api/*`)
+- **Dev (Two-terminal)**: `cargo run -- --no-open` (Control-Plane on `:4173`) + `pnpm dev` (Vite HMR on `:1420` proxying `/api/*`)
 - **Build (Frontend)**: `pnpm build` (`tsc && vite build` -> `dist/`)
 - **Test (Frontend)**: `pnpm test` (`node --test src/lib/__tests__/*.test.ts`)
 - **Typecheck (Frontend)**: `npx tsc --noEmit`
 - **Check (Rust)**: `cargo check`
 - **Test (Rust)**: `cargo test`
-- **Install (CLI)**: `cargo install --path .` (run via `cargo berkelium`)
+- **Install (CLI)**: `cargo install --path .` (run via `berkelium`)
 
 - **Knowledge Base & Code Graph**: Consult `.buddhi/docs/` (OKF concept documentation) and use Buddhi MCP tools (`buddhi_search`, `buddhi_read`) before grepping raw source files.
 - **Spec-Driven Development (SDD)**: Features follow the SDD lifecycle:
