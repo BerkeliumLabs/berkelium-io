@@ -10,7 +10,7 @@ homepage = "https://github.com/BerkeliumLabs/berkelium-io"
 keywords = ["litert", "ai", "llm", "cli", "cargo-subcommand"]
 categories = ["command-line-utilities", "development-tools::cargo-plugins"]
 edition = "2024"
-include = ["rust/**/*", "dist/**/*", "Cargo.toml", "README.md", "LICENSE"]
+include = ["/rust/**/*", "/dist/**/*", "/Cargo.toml", "/README.md", "/LICENSE"]
 
 [lib]
 name = "berkelium_io_lib"

@@ -240,4 +240,9 @@ jobs:
         run: |
           test -f dist/index.html
           cargo package --list --allow-dirty | grep -q '^dist/index.html$'
+          if cargo package --list --allow-dirty | grep -Ev '^(rust/|dist/|Cargo\.toml$|Cargo\.toml\.orig$|Cargo\.lock$|README\.md$|LICENSE$|\.cargo_vcs_info\.json$)' | grep -q .; then
+            echo "::error::Unexpected files found in cargo package --list:"
+            cargo package --list --allow-dirty | grep -Ev '^(rust/|dist/|Cargo\.toml$|Cargo\.toml\.orig$|Cargo\.lock$|README\.md$|LICENSE$|\.cargo_vcs_info\.json$)'
+            exit 1
+          fi
           cargo publish --locked --allow-dirty
