@@ -1,25 +1,12 @@
-# System Overview
+# Architecture Overview
 
-Berkelium IO is built with **Tauri v2** (Rust Edition 2024) for the native backend and **React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui** for the desktop UI.
+Berkelium is distributed as a Rust CLI named `berkelium`. The executable owns LiteRT-LM process management, local model operations, the browser control plane, and the OpenAI-compatible proxy. It can run the web interface or serve models headlessly.
 
-## Rust Backend (`src-tauri/`)
+## Runtime boundaries
 
-All `litert-lm` process execution and system state management lives in Rust rather than the frontend:
+- **CLI:** Parses the user command and dispatches GUI, serving, and model-management operations.
+- **LiteRT-LM:** Runs as a child process managed by Berkelium. Runtime discovery and setup use `uv` and Python 3.11 or newer.
+- **Local proxy:** Forwards supported OpenAI-compatible requests to LiteRT-LM and records local usage data.
+- **Browser control plane:** The Rust server exposes the bundled web interface and APIs for interactive setup and management. It is optional when using headless serving or model commands.
 
-- **CLI Lifecycle & Configuration**: Detects `litert-lm` and `uv` / Python `>= 3.10` on the host, installs or upgrades `litert-lm` on demand, and manages `~/.litert-lm/config.json` (hardware backends `cpu`/`gpu`/`npu`, token limits, speculative decoding).
-- **Engine Orchestration**: Spawns and supervises `litert-lm` commands (`list`, `pull`, `import`, `rm`, `serve`) as managed child processes with `CREATE_NO_WINDOW` on Windows, streaming progress and logs to the UI and cleaning up child processes on app exit.
-- **Local API Proxy & Telemetry**: Sits in front of `litert-lm serve` to expose OpenAI-compatible `/v1/*` endpoints and record `prompt_tokens`, `completion_tokens`, `total_tokens`, latency, and model ID into local analytics storage without relying on fragile log scraping.
-
-## Desktop Frontend (`src/`)
-
-The React frontend communicates with the Rust backend over Tauri commands and events, keeping background polling minimal and resource usage low.
-
-| View | Route | Purpose |
-| --- | --- | --- |
-| Dashboard | `/` | Server status, usage summary, recent activity |
-| Models | `/models` | Pull, import, configure, and remove `.litertlm` models |
-| Chat | `/chat` | Streaming local chat against `litert-lm serve` |
-| Embeddings | `/embeddings` | Embedding generation and cosine similarity |
-| Analytics | `/analytics` | Token consumption, latency, and per-model charts |
-| Logs | `/logs` | Live-tailed engine logs with search and export |
-| Settings | `/settings` | CLI/Python setup, backend defaults, HF token |
+The implementation lives in [`rust/`](https://github.com/BerkeliumLabs/berkelium-io/tree/main/rust), with the web client in [`src/`](https://github.com/BerkeliumLabs/berkelium-io/tree/main/src). The HTTP proxy contract is described in the [OpenAI-compatible proxy reference](/api/openai-proxy).
