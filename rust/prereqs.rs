@@ -11,6 +11,7 @@ use crate::state::AppState;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const LOG_TAIL_LIMIT: usize = 40;
 pub const MIN_LITERT_VERSION: (u64, u64, u64) = (0, 20, 0);
+pub const MIN_PYTHON_VERSION: (u64, u64) = (3, 11);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrerequisiteStatus {
@@ -153,14 +154,14 @@ pub fn manual_steps_for_tier(tier: u8) -> Vec<String> {
             }
         }
         2 => vec![
-            "Install Python 3.10 or newer using uv:".to_string(),
-            "uv python install 3.10".to_string(),
-            "Or install Python >= 3.10 from https://www.python.org/downloads/, then click Re-check."
+            "Install Python 3.11 or newer using uv:".to_string(),
+            "uv python install 3.11".to_string(),
+            "Or install Python >= 3.11 from https://www.python.org/downloads/, then click Re-check."
                 .to_string(),
         ],
         _ => vec![
             "Install the LiteRT-LM CLI using uv:".to_string(),
-            "uv tool install --python 3.10 litert-lm".to_string(),
+            "uv tool install --python 3.11 litert-lm".to_string(),
             "Verify `litert-lm --version` succeeds, then click Re-check.".to_string(),
         ],
     }
@@ -246,7 +247,7 @@ async fn probe_python(
         if let Ok(out) = runner.run_capture(prog, args, PROBE_TIMEOUT).await {
             if out.success {
                 if let Some(line) = first_non_empty_line(&out) {
-                    if parse_python_version(&line).is_some_and(|v| v >= (3, 10)) {
+                    if parse_python_version(&line).is_some_and(|v| v >= MIN_PYTHON_VERSION) {
                         return Some(line);
                     }
                 }
@@ -256,7 +257,7 @@ async fn probe_python(
 
     if let Some(uv) = uv_program {
         if let Ok(out) = runner
-            .run_capture(uv, &["python", "find", ">=3.10"], PROBE_TIMEOUT)
+            .run_capture(uv, &["python", "find", ">=3.11"], PROBE_TIMEOUT)
             .await
         {
             if out.success {
@@ -267,13 +268,15 @@ async fn probe_python(
                     {
                         if ver_out.success {
                             if let Some(line) = first_non_empty_line(&ver_out) {
-                                if parse_python_version(&line).is_some_and(|v| v >= (3, 10)) {
+                                if parse_python_version(&line)
+                                    .is_some_and(|v| v >= MIN_PYTHON_VERSION)
+                                {
                                     return Some(line);
                                 }
                             }
                         }
                     }
-                    return Some("Python >= 3.10 (uv)".to_string());
+                    return Some("Python >= 3.11 (uv)".to_string());
                 }
             }
         }
@@ -484,7 +487,7 @@ pub async fn bootstrap_prerequisites_with_runner(
 
     if !status.python_ok {
         if let Err(failed) =
-            run_tier_install(runner, 2, &uv_program, &["python", "install", "3.10"], emit).await
+            run_tier_install(runner, 2, &uv_program, &["python", "install", "3.11"], emit).await
         {
             return failed;
         }
@@ -496,7 +499,7 @@ pub async fn bootstrap_prerequisites_with_runner(
             runner,
             3,
             &uv_program,
-            &["tool", "install", "--upgrade", "--python", "3.10", "litert-lm"],
+            &["tool", "install", "--upgrade", "--python", "3.11", "litert-lm"],
             emit,
         )
         .await
@@ -619,11 +622,28 @@ mod tests {
     }
 
     #[test]
-    fn python_version_must_be_at_least_3_10() {
-        assert!(parse_python_version("Python 3.10.14").is_some_and(|v| v >= (3, 10)));
-        assert!(parse_python_version("Python 3.12.1").is_some_and(|v| v >= (3, 10)));
-        assert!(parse_python_version("Python 3.9.19").is_some_and(|v| v < (3, 10)));
+    fn python_version_must_be_at_least_3_11() {
+        assert!(parse_python_version("Python 3.11.0").is_some_and(|v| v >= MIN_PYTHON_VERSION));
+        assert!(parse_python_version("Python 3.12.1").is_some_and(|v| v >= MIN_PYTHON_VERSION));
+        assert!(parse_python_version("Python 3.10.14").is_some_and(|v| v < MIN_PYTHON_VERSION));
+        assert!(parse_python_version("Python 3.9.19").is_some_and(|v| v < MIN_PYTHON_VERSION));
         assert_eq!(parse_python_version("not a version"), None);
+    }
+
+    #[tokio::test]
+    async fn check_prerequisites_rejects_python_3_10() {
+        let runner = MockRunner::new(vec![
+            ("uv", Ok(ok_output("uv 0.5.0"))),
+            ("python", Ok(ok_output("Python 3.10.14"))),
+            ("litert-lm", Ok(ok_output("litert-lm, version 0.20.0"))),
+        ]);
+
+        let status = check_prerequisites_with_runner(&runner, None).await;
+        assert!(status.uv_ok);
+        assert!(!status.python_ok);
+        assert!(status.litert_ok);
+        assert_eq!(status.missing_tier, Some(2));
+        assert!(!status.all_satisfied);
     }
 
     #[test]

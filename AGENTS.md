@@ -5,7 +5,7 @@
 ## Overview
 - **Project**: berkelium-io
 - **Type**: Standalone Rust CLI (`cargo-berkelium`) + Embedded Web Control Plane for Google AI Edge LiteRT-LM
-- **Primary Language/Runtime**: TypeScript / React 19 (Vite + Tailwind CSS v4 + shadcn/ui) frontend embedded via `rust-embed`; Rust (Edition 2024, Tokio, Axum) backend orchestrating the `litert-lm` CLI (`uv` / Python >= 3.10).
+- **Primary Language/Runtime**: TypeScript / React 19 (Vite + Tailwind CSS v4 + shadcn/ui) frontend embedded via `rust-embed`; Rust (Edition 2024, Tokio, Axum) backend orchestrating the `litert-lm` CLI (`uv` / Python >= 3.11).
 
 ## Commands
 - **Install (Frontend)**: `pnpm install`

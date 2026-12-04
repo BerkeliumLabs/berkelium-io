@@ -46,7 +46,7 @@ export function UvConsentDialog({
           <AlertDialogTitle>Install uv from astral.sh?</AlertDialogTitle>
           <AlertDialogDescription>
             Berkelium IO uses <span className="font-mono text-foreground">uv</span>{" "}
-            to install an isolated Python 3.10 runtime and the{" "}
+            to install an isolated Python 3.11 runtime and the{" "}
             <span className="font-mono text-foreground">litert-lm</span> CLI.
             Running this step executes the official remote installer from{" "}
             <span className="font-mono text-foreground">{UV_SCRIPT_URL}</span>.

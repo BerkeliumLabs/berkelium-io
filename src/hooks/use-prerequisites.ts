@@ -44,7 +44,7 @@ const INITIAL_TIERS: TierProgress[] = [
   },
   {
     tier: 2,
-    title: "Python 3.10+",
+    title: "Python 3.11+",
     detail: "Isolated Python runtime required by LiteRT-LM",
     state: "pending",
     version: null,

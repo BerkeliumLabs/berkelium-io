@@ -50,7 +50,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 ## Core Architecture
 
-- **CLI Lifecycle & Installation (Rust)**: Detects `litert-lm` (and `uv` / Python 3.10+) on the host system, installs or upgrades `litert-lm` on demand, and manages `~/.litert-lm/config.json` (hardware backends `cpu`/`gpu`/`npu`, token limits, speculative decoding).
+- **CLI Lifecycle & Installation (Rust)**: Detects `litert-lm` (and `uv` / Python 3.11+) on the host system, installs or upgrades `litert-lm` on demand, and manages `~/.litert-lm/config.json` (hardware backends `cpu`/`gpu`/`npu`, token limits, speculative decoding).
 - **Engine Orchestration (Rust)**: Spawns and supervises `litert-lm` commands (`list`, `pull`, `import`, `rm`, `serve`) as managed child processes with clean shutdown on app exit and real-time event streaming to the UI.
 - **Local API & Usage Analytics (Rust + DuckDB)**: Proxies the local `litert-lm serve` OpenAI-compatible endpoints (`/v1/models`, `/v1/chat/completions`, `/v1/embeddings`) on a dedicated listener to record token usage, latency, and model activity for both in-app and external client traffic.
 - **Embedded Web GUI (React + Tailwind v4 + shadcn/ui)**:
@@ -65,7 +65,7 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 - **Node.js** & **pnpm** (development only; not required for `cargo install`)
 - **Rust** toolchain (`rustup`, `cargo`) + C++ build tools (for bundled DuckDB)
-- **LiteRT-LM CLI** (`litert-lm`, requires Python >= 3.10 or `uv`; Berkelium IO is designed to manage this installation automatically)
+- **LiteRT-LM CLI** (`litert-lm`, requires Python >= 3.11 or `uv`; Berkelium IO is designed to manage this installation automatically)
 
 ## Development
 
