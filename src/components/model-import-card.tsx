@@ -1,5 +1,4 @@
 import { useState, type FormEvent } from "react"
-import { open } from "@tauri-apps/plugin-dialog"
 import { FolderOpenIcon, UploadIcon } from "lucide-react"
 
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -13,6 +12,7 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { openModelFileDialog } from "@/lib/commands"
 
 interface ModelImportCardProps {
   transferRunning: boolean
@@ -25,26 +25,25 @@ export function ModelImportCard({
 }: ModelImportCardProps) {
   const [localPath, setLocalPath] = useState("")
   const [alias, setAlias] = useState("")
+  const [browsing, setBrowsing] = useState(false)
   const [validationError, setValidationError] = useState<string | null>(null)
 
   const handleBrowse = async () => {
     setValidationError(null)
+    setBrowsing(true)
     try {
-      const selected = await open({
-        multiple: false,
-        directory: false,
-        title: "Select .litertlm Model File",
-        filters: [{ name: "LiteRT-LM Model", extensions: ["litertlm"] }],
-      })
-      if (typeof selected === "string" && selected.trim()) {
-        setLocalPath(selected)
+      const res = await openModelFileDialog()
+      if (typeof res.path === "string" && res.path.trim()) {
+        setLocalPath(res.path)
       }
     } catch (err) {
       setValidationError(
         err instanceof Error
-          ? err.message
-          : "Unable to open native file dialog."
+          ? `${err.message} You can still enter the model path manually.`
+          : "Unable to open native file dialog. Enter the model path manually."
       )
+    } finally {
+      setBrowsing(false)
     }
   }
 
@@ -52,11 +51,12 @@ export function ModelImportCard({
     event.preventDefault()
     const trimmed = localPath.trim()
     if (!trimmed) {
-      setValidationError("Select or enter a local .litertlm file path.")
+      setValidationError("Select or enter a local .litertlm or .task file path.")
       return
     }
-    if (!trimmed.toLowerCase().endsWith(".litertlm")) {
-      setValidationError("File must have a .litertlm extension.")
+    const lower = trimmed.toLowerCase()
+    if (!lower.endsWith(".litertlm") && !lower.endsWith(".task")) {
+      setValidationError("File must have a .litertlm or .task extension.")
       return
     }
     setValidationError(null)
@@ -93,6 +93,9 @@ export function ModelImportCard({
                   value={localPath}
                   disabled={transferRunning}
                   aria-invalid={Boolean(validationError)}
+                  aria-describedby={
+                    validationError ? "model-import-error" : undefined
+                  }
                   onChange={(e) => {
                     setLocalPath(e.target.value)
                     if (validationError) setValidationError(null)
@@ -101,7 +104,8 @@ export function ModelImportCard({
                 <Button
                   type="button"
                   variant="outline"
-                  disabled={transferRunning}
+                  disabled={transferRunning || browsing}
+                  aria-busy={browsing}
                   onClick={() => void handleBrowse()}
                 >
                   <FolderOpenIcon
@@ -132,7 +136,7 @@ export function ModelImportCard({
           </div>
 
           {validationError && (
-            <Alert variant="destructive" role="alert">
+            <Alert id="model-import-error" variant="destructive" role="alert">
               <AlertDescription>{validationError}</AlertDescription>
             </Alert>
           )}

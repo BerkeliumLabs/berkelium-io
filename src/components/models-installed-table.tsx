@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
-import type { ModelCapability, ModelInfo } from "@/lib/tauri-commands"
+import type { ModelCapability, ModelInfo } from "@/lib/commands"
 
 interface InstalledModelsTableProps {
   models: ModelInfo[]

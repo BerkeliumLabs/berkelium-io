@@ -2,55 +2,61 @@
 layout: home
 
 hero:
-  name: "Berkelium IO"
-  text: "Local AI Control Plane for LiteRT-LM"
-  tagline: "Run, manage, and serve on-device AI models on your PC with Google AI Edge LiteRT-LM — from a lightweight Tauri v2 desktop app."
+  name: "Berkelium"
+  text: "A Rust CLI for LiteRT-LM"
+  tagline: "Install and manage local models, run LiteRT-LM, and expose an OpenAI-compatible API from the `berkelium` command."
   image:
     src: /app-icon.png
-    alt: Berkelium IO application icon
+    alt: Berkelium icon
   actions:
     - theme: brand
-      text: Download
+      text: Install Berkelium
       link: /download
     - theme: alt
-      text: Read the Guide
+      text: CLI Quick Start
       link: /guide/getting-started
     - theme: alt
       text: GitHub
       link: https://github.com/BerkeliumLabs/berkelium-io
 
 features:
-  - title: Automated LiteRT-LM Lifecycle
-    details: Detects uv, Python 3.10+, and the litert-lm CLI on your machine, installs or upgrades on demand, and manages ~/.litert-lm/config.json.
-  - title: Model Registry & Backends
-    details: Pull models from Hugging Face, import local .litertlm files, remove unused artifacts, and configure CPU, GPU, or NPU execution backends.
-  - title: OpenAI-Compatible Local Proxy
-    details: Exposes /v1/models, /v1/chat/completions, and /v1/embeddings on 127.0.0.1:9379 with built-in Rust proxy telemetry.
-  - title: Chat, Embeddings & Analytics
-    details: Test streaming chat, inspect pairwise cosine similarity in the embeddings playground, and track token usage and latency per model.
-  - title: Live Logs & Native Footprint
-    details: Built with Tauri v2 and Rust for low memory overhead, clean child-process supervision, and live-tailed litert-lm serve logs.
-  - title: Cross-Platform Desktop Installers
-    details: Native packages for Windows (winget, NSIS, MSI), macOS (Homebrew Cask, Apple Silicon & Intel DMG), and Linux (AppImage, deb, rpm).
+  - title: Rust CLI
+    details: Install the `berkelium` executable from crates.io or with cargo-binstall. Use the same command for the control plane and model operations.
+  - title: LiteRT-LM management
+    details: Check installed models, pull models from Hugging Face, and remove models from the terminal.
+  - title: Headless serving
+    details: Run `berkelium serve` to start LiteRT-LM and its local API proxy without opening the web control plane.
+  - title: Local OpenAI-compatible API
+    details: Send chat completion and embeddings requests to the local proxy while Berkelium is serving.
+  - title: Optional web control plane
+    details: Run `berkelium` to start the bundled browser interface for setup and interactive model management.
 ---
 
-## Quick Install
+## Install
 
-Install Berkelium IO directly from your package manager or grab an installer from the [Download](/download) page.
-
-::: code-group
-
-```powershell [Windows (winget)]
-winget install BerkeliumLabs.BerkeliumIO
+```sh
+cargo install berkelium
 ```
 
-```sh [macOS (Homebrew)]
-brew install --cask berkeliumlabs/tap/berkelium-io
+For a prebuilt binary, use [cargo-binstall](https://github.com/cargo-bins/cargo-binstall):
+
+```sh
+cargo binstall berkelium
 ```
 
-```sh [Linux (AppImage)]
-chmod +x berkelium-io_*.AppImage
-./berkelium-io_*.AppImage
+## Run
+
+```sh
+# Open the local web control plane
+berkelium
+
+# Start LiteRT-LM and the API proxy without opening the browser interface
+berkelium serve
+
+# Manage models from the terminal
+berkelium list
+berkelium pull litert-community/gemma-4-E2B-it-litert-lm --file gemma-4-E2B-it.litertlm
+berkelium rm <model_id>
 ```
 
-:::
+See the [installation guide](/download) and [CLI quick start](/guide/getting-started) for prerequisites and command details.

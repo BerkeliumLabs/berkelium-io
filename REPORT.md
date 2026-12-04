@@ -1,13 +1,13 @@
 # A11y Verification Report
 
 ## 📌 Validation Context
-- **Feature/Epic:** Phase 8 — Dashboard & Analytics UI (`008-phase-8-dashboard`)
-- **Test Date:** 2026-11-30
-- **Covers interface as of:** `tauri-app` working tree (`src/pages/dashboard.tsx`, `src/pages/analytics.tsx`, `src/components/dashboard/*`, `src/components/analytics/*`, `src/App.tsx`)
+- **Feature/Epic:** CLI & Embedded Web Control Plane Refactor (`001-refactor-tauri-cargo`)
+- **Test Date:** 2026-12-03
+- **Covers interface as of:** `001-refactor-tauri-cargo` working tree (`src/pages/dashboard.tsx`, `src/pages/analytics.tsx`, `src/pages/models.tsx`, `src/pages/logs.tsx`, `src/components/model-import-card.tsx`, `src/components/chat-markdown.tsx`, `src/App.tsx`)
 - **Standard version:** 2.5.0
-- **Compliance Status:** ⚠️ CONDITIONAL (Headless implementation; live Tauri WebView / AT walkthrough pending)
+- **Compliance Status:** ⚠️ CONDITIONAL (Headless implementation; live browser / AT walkthrough pending)
 - **Verification Independence:** pending — *Fresh-context subagent review to be run during `/verify`*
-- **Static gate (`verify-a11y.py`):** Run after `REPORT.md` update (`buddhi scripts verify-a11y --src src`) — 2026-11-30
+- **Static gate (`verify-a11y.py`):** Run after `REPORT.md` update (`buddhi scripts verify-a11y --src src`) — 2026-12-03
 
 ## 1. Technical Verification (Automated & Semantics)
 - [ ] **Axe-Core / Lighthouse:** Not verified — no live browser/webview instance launched in this session.

@@ -21,7 +21,7 @@ import {
   formatLatencyMs,
   formatTimestampCompact,
 } from "@/lib/analytics-utils"
-import type { RequestTelemetry } from "@/lib/tauri-commands"
+import type { RequestTelemetry } from "@/lib/commands"
 
 interface RequestHistoryTableProps {
   rows: RequestTelemetry[]

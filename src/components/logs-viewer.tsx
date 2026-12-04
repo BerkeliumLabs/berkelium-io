@@ -4,7 +4,7 @@ import { ArrowDownIcon, RotateCcwIcon, TerminalIcon } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import type { LogEntry, LogLevel } from "@/lib/tauri-commands"
+import type { LogEntry, LogLevel } from "@/lib/commands"
 
 interface LogsViewerProps {
   entries: LogEntry[]

@@ -13,7 +13,7 @@ import type {
   EngineLifecycleState,
   ProxyLifecycleState,
   RuntimeMetrics,
-} from "@/lib/tauri-commands"
+} from "@/lib/commands"
 
 interface ServiceHealthBarProps {
   metrics: RuntimeMetrics | null

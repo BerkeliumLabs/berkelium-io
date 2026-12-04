@@ -18,7 +18,7 @@ import {
   listHfRepoFiles,
   type CuratedModelPreset,
   type TokenStatus,
-} from "@/lib/tauri-commands"
+} from "@/lib/commands"
 
 interface ModelPullCardProps {
   transferRunning: boolean

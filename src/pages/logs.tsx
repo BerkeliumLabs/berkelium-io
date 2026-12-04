@@ -8,7 +8,7 @@ import { LogsViewer } from "@/components/logs-viewer"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { useLogs } from "@/hooks/use-logs"
 import { formatLogsForExport } from "@/lib/log-format"
-import type { EngineLifecycleState } from "@/lib/tauri-commands"
+import type { EngineLifecycleState } from "@/lib/commands"
 
 interface LogsPageProps {
   engineState?: EngineLifecycleState

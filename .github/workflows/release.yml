@@ -33,16 +33,14 @@ jobs:
           fi
 
           PKG_VER=$(node -e "console.log(require('./package.json').version)")
-          TAURI_VER=$(node -e "console.log(require('./src-tauri/tauri.conf.json').version)")
-          CARGO_VER=$(grep -m1 '^version = ' src-tauri/Cargo.toml | sed -E 's/version = "(.*)"/\1/')
+          CARGO_VER=$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "(.*)"/\1/')
 
           echo "Tag version:   $VERSION"
           echo "package.json:  $PKG_VER"
-          echo "tauri.conf:    $TAURI_VER"
           echo "Cargo.toml:    $CARGO_VER"
 
-          if [[ "$VERSION" != "$PKG_VER" || "$VERSION" != "$TAURI_VER" || "$VERSION" != "$CARGO_VER" ]]; then
-            echo "::error::Version mismatch! Tag '$TAG' ($VERSION) must match package.json ($PKG_VER), tauri.conf.json ($TAURI_VER), and Cargo.toml ($CARGO_VER)."
+          if [[ "$VERSION" != "$PKG_VER" || "$VERSION" != "$CARGO_VER" ]]; then
+            echo "::error::Version mismatch! Tag '$TAG' ($VERSION) must match package.json ($PKG_VER) and Cargo.toml ($CARGO_VER)."
             exit 1
           fi
 
@@ -55,6 +53,37 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$IS_PRERELEASE" >> "$GITHUB_OUTPUT"
+
+  build-frontend:
+    name: Build Frontend Assets
+    needs: validate-version
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install & build frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+          test -f dist/index.html
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist/
+          retention-days: 1
 
   create-release:
     name: Create Draft Release
@@ -78,14 +107,6 @@ jobs:
             exit 1
           fi
 
-          # Clean up any stale draft releases for the same tag so tag-based lookups stay unambiguous.
-          STALE_DRAFTS=$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" \
-            --jq ".[] | select(.draft == true and .tag_name == \"${TAG}\") | .id")
-          for draft_id in $STALE_DRAFTS; do
-            echo "Deleting stale draft release ${draft_id} for ${TAG}"
-            gh api --method DELETE "repos/${{ github.repository }}/releases/${draft_id}"
-          done
-
           RELEASE_ID=$(gh api "repos/${{ github.repository }}/releases" \
             --method POST \
             -f tag_name="$TAG" \
@@ -96,9 +117,9 @@ jobs:
             --jq '.id')
           echo "release_id=$RELEASE_ID" >> "$GITHUB_OUTPUT"
 
-  build-tauri:
+  build-binaries:
     name: Build (${{ matrix.target }})
-    needs: [validate-version, create-release]
+    needs: [validate-version, build-frontend, create-release]
     runs-on: ${{ matrix.platform }}
     permissions:
       contents: write
@@ -108,297 +129,120 @@ jobs:
         include:
           - platform: macos-15-intel
             target: aarch64-apple-darwin
-            bundle_args: --bundles dmg
+            ext: ""
+            fmt: tgz
           - platform: macos-15-intel
             target: x86_64-apple-darwin
-            bundle_args: --bundles dmg
+            ext: ""
+            fmt: tgz
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
-            bundle_args: --bundles nsis,msi
+            ext: ".exe"
+            fmt: zip
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            bundle_args: --bundles deb,rpm,appimage
+            ext: ""
+            fmt: tgz
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux system dependencies
+      - name: Download built frontend dist
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: dist/
+
+      - name: Install Linux dependencies
         if: matrix.platform == 'ubuntu-22.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libappindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libssl-dev \
-            libsecret-1-dev \
-            pkg-config \
-            build-essential \
-            rpm
+          sudo apt-get install -y libssl-dev libsecret-1-dev pkg-config build-essential
 
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Setup Rust toolchain
+      - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./src-tauri -> target
-          key: ${{ matrix.platform }}-${{ matrix.target }}
 
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
+      - name: Build berkelium
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
-      - name: Configure optional code signing
+      - name: Package archive
         shell: bash
         env:
-          # Optional Apple code signing & notarization (leave secrets unset for unsigned builds)
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          # Optional Windows / Tauri updater code signing
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          VERSION: ${{ needs.validate-version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.ext }}
+          FMT: ${{ matrix.fmt }}
         run: |
-          # Only export non-empty signing secrets; an empty APPLE_CERTIFICATE causes tauri-bundler to invoke security import on "".
-          for var in \
-            APPLE_CERTIFICATE \
-            APPLE_CERTIFICATE_PASSWORD \
-            APPLE_SIGNING_IDENTITY \
-            APPLE_ID \
-            APPLE_PASSWORD \
-            APPLE_TEAM_ID \
-            TAURI_SIGNING_PRIVATE_KEY \
-            TAURI_SIGNING_PRIVATE_KEY_PASSWORD; do
-            val="${!var-}"
-            if [[ -n "$val" ]]; then
-              {
-                echo "${var}<<__GH_ENV_EOF__"
-                printf '%s\n' "$val"
-                echo "__GH_ENV_EOF__"
-              } >> "$GITHUB_ENV"
-            fi
-          done
+          mkdir -p release-archives
+          BIN="target/${TARGET}/release/berkelium${EXT}"
+          if [[ "$FMT" == "zip" ]]; then
+            ARCHIVE="release-archives/berkelium-${VERSION}-${TARGET}.zip"
+            7z a "$ARCHIVE" "./${BIN}"
+          else
+            ARCHIVE="release-archives/berkelium-${VERSION}-${TARGET}.tar.gz"
+            tar -czf "$ARCHIVE" -C "target/${TARGET}/release" "berkelium${EXT}"
+          fi
 
-      - name: Build and upload Tauri bundles
-        uses: tauri-apps/tauri-action@v0
+      - name: Upload archive to draft release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate-version.outputs.tag }}
+          files: release-archives/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          MACOSX_DEPLOYMENT_TARGET: "11.0"
-        with:
-          releaseId: ${{ needs.create-release.outputs.release_id }}
-          projectPath: .
-          args: --target ${{ matrix.target }} ${{ matrix.bundle_args }}
 
   publish-release:
-    name: Checksums & Publish Release
-    needs: [validate-version, create-release, build-tauri]
+    name: Compute Checksums & Publish Release
+    needs: [validate-version, create-release, build-binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: write
-    outputs:
-      mac_arm_sha256: ${{ steps.checksums.outputs.mac_arm_sha256 }}
-      mac_arm_asset: ${{ steps.checksums.outputs.mac_arm_asset }}
-      mac_x64_sha256: ${{ steps.checksums.outputs.mac_x64_sha256 }}
-      mac_x64_asset: ${{ steps.checksums.outputs.mac_x64_asset }}
     steps:
-      - name: Download release assets and compute SHA256SUMS.txt
-        id: checksums
+      - name: Download release assets, write SHA256SUMS.txt, and publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.validate-version.outputs.tag }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
         run: |
-          mkdir -p release-assets
+          mkdir -p assets
+          gh release download "$TAG" --dir assets
+          (cd assets && sha256sum * > SHA256SUMS.txt)
+          gh release upload "$TAG" assets/SHA256SUMS.txt --clobber
+          gh api --method PATCH "repos/${{ github.repository }}/releases/${RELEASE_ID}" -F draft=false
 
-          ASSETS_JSON=$(gh api --paginate "repos/${GH_REPO}/releases/${RELEASE_ID}/assets?per_page=100")
-          ASSET_COUNT=$(echo "$ASSETS_JSON" | jq -s '[.[][]] | length')
-          if [[ "$ASSET_COUNT" -eq 0 ]]; then
-            echo "::error::No assets found on release ID ${RELEASE_ID} (${TAG})."
-            exit 1
-          fi
-
-          # Download each asset by ID (excluding any prior SHA256SUMS.txt on re-runs).
-          while IFS=$'\t' read -r asset_id asset_name; do
-            if [[ "$asset_name" == "SHA256SUMS.txt" ]]; then
-              continue
-            fi
-            echo "Downloading ${asset_name} (asset ${asset_id})..."
-            gh api -H "Accept: application/octet-stream" \
-              "repos/${GH_REPO}/releases/assets/${asset_id}" > "release-assets/${asset_name}"
-          done < <(echo "$ASSETS_JSON" | jq -r '.[] | "\(.id)\t\(.name)"')
-
-          cd release-assets
-          shopt -s nullglob
-          ASSET_FILES=(*)
-          if [[ ${#ASSET_FILES[@]} -eq 0 ]]; then
-            echo "::error::No downloadable build assets found on release ID ${RELEASE_ID} (${TAG})."
-            exit 1
-          fi
-
-          sha256sum "${ASSET_FILES[@]}" > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-          MAC_ARM_FILES=(*_aarch64.dmg)
-          MAC_X64_FILES=(*_x64.dmg)
-          MAC_ARM_FILE="${MAC_ARM_FILES[0]-}"
-          MAC_X64_FILE="${MAC_X64_FILES[0]-}"
-
-          if [[ -z "$MAC_ARM_FILE" || -z "$MAC_X64_FILE" ]]; then
-            echo "::error::Expected macOS aarch64 and x64 DMG assets were not found."
-            exit 1
-          fi
-
-          MAC_ARM_SHA=$(sha256sum "$MAC_ARM_FILE" | awk '{print $1}')
-          MAC_X64_SHA=$(sha256sum "$MAC_X64_FILE" | awk '{print $1}')
-
-          echo "mac_arm_asset=$MAC_ARM_FILE" >> "$GITHUB_OUTPUT"
-          echo "mac_arm_sha256=$MAC_ARM_SHA" >> "$GITHUB_OUTPUT"
-          echo "mac_x64_asset=$MAC_X64_FILE" >> "$GITHUB_OUTPUT"
-          echo "mac_x64_sha256=$MAC_X64_SHA" >> "$GITHUB_OUTPUT"
-
-          # Replace existing SHA256SUMS.txt if present, then upload directly to RELEASE_ID.
-          OLD_SUMS_ID=$(echo "$ASSETS_JSON" | jq -r '.[] | select(.name == "SHA256SUMS.txt") | .id' | head -n1)
-          if [[ -n "$OLD_SUMS_ID" ]]; then
-            gh api --method DELETE "repos/${GH_REPO}/releases/assets/${OLD_SUMS_ID}"
-          fi
-
-          curl -fsSL \
-            -X POST \
-            -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Accept: application/vnd.github+json" \
-            -H "Content-Type: text/plain" \
-            --data-binary "@SHA256SUMS.txt" \
-            "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=SHA256SUMS.txt" >/dev/null
-
-      - name: Publish GitHub Release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
-        run: |
-          gh api --method PATCH "repos/${GH_REPO}/releases/${RELEASE_ID}" -F draft=false >/dev/null
-
-  publish-homebrew:
-    name: Update Homebrew Tap
-    needs: [validate-version, publish-release]
-    if: needs.validate-version.outputs.is_prerelease != 'true'
+  publish-crates:
+    name: Publish to crates.io
+    if: needs.validate-version.outputs.is_prerelease == 'false'
+    needs: [validate-version, build-frontend, publish-release]
     runs-on: ubuntu-latest
     steps:
-      - name: Check Homebrew tap token
-        id: check
-        env:
-          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-        run: |
-          if [[ -z "$HOMEBREW_TAP_TOKEN" ]]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not configured; skipping Homebrew tap update."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Checkout BerkeliumLabs/homebrew-tap
-        if: steps.check.outputs.enabled == 'true'
+      - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download built frontend dist
+        uses: actions/download-artifact@v4
         with:
-          repository: BerkeliumLabs/homebrew-tap
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: homebrew-tap
+          name: web-dist
+          path: dist/
 
-      - name: Update Casks/berkelium-io.rb
-        if: steps.check.outputs.enabled == 'true'
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify embedded dist and publish crate
         env:
-          VERSION: ${{ needs.validate-version.outputs.version }}
-          TAG: ${{ needs.validate-version.outputs.tag }}
-          MAC_ARM_ASSET: ${{ needs.publish-release.outputs.mac_arm_asset }}
-          MAC_ARM_SHA: ${{ needs.publish-release.outputs.mac_arm_sha256 }}
-          MAC_X64_ASSET: ${{ needs.publish-release.outputs.mac_x64_asset }}
-          MAC_X64_SHA: ${{ needs.publish-release.outputs.mac_x64_sha256 }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
-          mkdir -p homebrew-tap/Casks
-          cat <<EOF > homebrew-tap/Casks/berkelium-io.rb
-          cask "berkelium-io" do
-            arch arm: "aarch64", intel: "x64"
-
-            version "${VERSION}"
-            sha256 arm:   "${MAC_ARM_SHA}",
-                   intel: "${MAC_X64_SHA}"
-
-            url "https://github.com/BerkeliumLabs/berkelium-io/releases/download/v#{version}/berkelium-io_#{version}_#{arch}.dmg",
-                verified: "github.com/BerkeliumLabs/berkelium-io/"
-            name "Berkelium IO"
-            desc "Lightweight desktop control plane for running local AI models with LiteRT-LM"
-            homepage "https://github.com/BerkeliumLabs/berkelium-io"
-
-            livecheck do
-              url :url
-              strategy :github_latest
-            end
-
-            app "berkelium-io.app"
-
-            zap trash: [
-              "~/Library/Application Support/io.berkelium.app",
-              "~/Library/Caches/io.berkelium.app",
-              "~/Library/Preferences/io.berkelium.app.plist",
-              "~/Library/Saved Application State/io.berkelium.app.savedState",
-            ]
-          end
-          EOF
-
-          cd homebrew-tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Casks/berkelium-io.rb
-          if git diff --cached --quiet; then
-            echo "No changes to Casks/berkelium-io.rb"
-          else
-            git commit -m "Update berkelium-io to ${TAG}"
-            git push
+          test -f dist/index.html
+          cargo package --list --allow-dirty | grep -q '^dist/index.html$'
+          if cargo package --list --allow-dirty | grep -Ev '^(rust/|dist/|Cargo\.toml$|Cargo\.toml\.orig$|Cargo\.lock$|README\.md$|LICENSE$|\.cargo_vcs_info\.json$)' | grep -q .; then
+            echo "::error::Unexpected files found in cargo package --list:"
+            cargo package --list --allow-dirty | grep -Ev '^(rust/|dist/|Cargo\.toml$|Cargo\.toml\.orig$|Cargo\.lock$|README\.md$|LICENSE$|\.cargo_vcs_info\.json$)'
+            exit 1
           fi
-
-  publish-winget:
-    name: Submit Winget Package PR
-    needs: [validate-version, publish-release]
-    if: needs.validate-version.outputs.is_prerelease != 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check Winget token
-        id: check
-        env:
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
-        run: |
-          if [[ -z "$WINGET_TOKEN" ]]; then
-            echo "::notice::WINGET_TOKEN is not configured; skipping Winget PR submission."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Publish to microsoft/winget-pkgs
-        if: steps.check.outputs.enabled == 'true'
-        uses: vedantmgoyal9/winget-releaser@v2
-        with:
-          identifier: BerkeliumLabs.BerkeliumIO
-          version: ${{ needs.validate-version.outputs.version }}
-          installers-regex: '-setup\.exe$'
-          token: ${{ secrets.WINGET_TOKEN }}
+          cargo publish --locked --allow-dirty

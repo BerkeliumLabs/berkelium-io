@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { getRuntimeMetrics, type RuntimeMetrics } from "@/lib/tauri-commands"
+import { getRuntimeMetrics, type RuntimeMetrics } from "@/lib/commands"
 
 const POLL_INTERVAL_MS = 2500
 const MAX_HISTORY_SAMPLES = 30

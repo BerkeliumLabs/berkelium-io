@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { listen } from "@tauri-apps/api/event"
-import { save } from "@tauri-apps/plugin-dialog"
+import { listenEvent } from "@/lib/api-client"
 
 import {
   defaultLogFilename,
@@ -12,12 +11,11 @@ import {
 } from "@/lib/log-format"
 import {
   clearLogs,
-  exportLogs,
   getLogs,
   type LogEntry,
   type LogLevel,
   type LogSource,
-} from "@/lib/tauri-commands"
+} from "@/lib/commands"
 
 const DEFAULT_FILTERS: LogFilterState = {
   query: "",
@@ -49,9 +47,9 @@ export function useLogs() {
     async function init() {
       try {
         // Subscribe before hydrating so no events emitted mid-fetch are lost.
-        unlisten = await listen<LogEntry>("litert-log", (event) => {
+        unlisten = listenEvent<LogEntry>("litert-log", (payload) => {
           if (!active) return
-          pendingRef.current.push(event.payload)
+          pendingRef.current.push(payload)
           if (flushTimerRef.current === null) {
             flushTimerRef.current = window.setTimeout(flushPending, 100)
           }
@@ -121,16 +119,21 @@ export function useLogs() {
     path?: string
     count: number
   }> => {
-    const targetPath = await save({
-      defaultPath: defaultLogFilename(),
-      filters: [{ name: "Log files", extensions: ["log", "txt"] }],
-    })
-    if (!targetPath) {
-      return { saved: false, count: 0 }
-    }
+    const filename = defaultLogFilename()
     const content = formatLogsForExport(filteredEntries)
-    await exportLogs(targetPath, content)
-    return { saved: true, path: targetPath, count: filteredEntries.length }
+    const blob = new Blob([content], { type: "text/plain;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement("a")
+    anchor.href = url
+    anchor.download = filename
+    anchor.tabIndex = -1
+    anchor.setAttribute("aria-hidden", "true")
+    anchor.style.display = "none"
+    document.body.appendChild(anchor)
+    anchor.click()
+    document.body.removeChild(anchor)
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    return { saved: true, path: filename, count: filteredEntries.length }
   }, [filteredEntries])
 
   return {
